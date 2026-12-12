@@ -46,6 +46,18 @@ class PickerEntry:
         )
 
 
+FRIENDLY_MOUSE_BUTTON_LABELS: dict[str, dict[str, str]] = {
+    "button1": {"en": "Left Click (button1)", "zh-Hans": "鼠标左键 (button1)"},
+    "button2": {"en": "Right Click (button2)", "zh-Hans": "鼠标右键 (button2)"},
+    "button3": {"en": "Middle Click / Wheel Press (button3)", "zh-Hans": "鼠标中键 / 滚轮按下 (button3)"},
+    "button4": {"en": "Side Back Button (button4)", "zh-Hans": "鼠标侧键 - 后退 (button4)"},
+    "button5": {"en": "Side Forward Button (button5)", "zh-Hans": "鼠标侧键 - 前进 (button5)"},
+    "button6": {"en": "Extra Button 6 (button6)", "zh-Hans": "鼠标扩展键 6 (button6)"},
+    "button7": {"en": "Extra Button 7 (button7)", "zh-Hans": "鼠标扩展键 7 (button7)"},
+    "button8": {"en": "Extra Button 8 (button8)", "zh-Hans": "鼠标扩展键 8 (button8)"},
+}
+
+
 class KeyCatalog:
     def __init__(self, raw_catalog: list[dict[str, Any]], loc: Localization) -> None:
         self.categories: list[str] = []
@@ -66,8 +78,22 @@ class KeyCatalog:
             if not isinstance(data, list) or not data:
                 continue
 
+            # Limit pointing_button entries to button1..button16 (Linux evdev BTN_MOUSE range)
+            # and provide human-friendly names for standard mouse buttons.
+            pb_name = data[0].get("pointing_button") if len(data) == 1 and isinstance(data[0], dict) else None
+            if isinstance(pb_name, str) and pb_name.startswith("button"):
+                try:
+                    btn_num = int(pb_name[len("button"):])
+                except ValueError:
+                    btn_num = 0
+                if btn_num > 16:
+                    continue
+
             label_key = item.get("label_localization_key")
-            if label_key:
+            if pb_name in FRIENDLY_MOUSE_BUTTON_LABELS:
+                friendly = FRIENDLY_MOUSE_BUTTON_LABELS[pb_name]
+                label = friendly.get(loc.language) or friendly["en"]
+            elif label_key:
                 label = loc.t(label_key, label_key)
             else:
                 label = item.get("label") or json.dumps(data[0], ensure_ascii=False)

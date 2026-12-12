@@ -1,8 +1,9 @@
 """Karabiner-Elements Linux EventViewer (GTK4 + Libadwaita).
 
 Captures keyboard events, mouse button presses/releases (button1..button16),
-and vertical/horizontal scroll wheel events, alongside Frontmost Application,
-Variables, and Connected Devices views.
+and vertical/horizontal scroll wheel events across the entire window via
+Gtk.EventControllerLegacy (CAPTURE phase), and automatically keeps the latest
+event visible at the bottom of the log.
 """
 
 from __future__ import annotations
@@ -21,15 +22,15 @@ from karabiner_gui.bridge import KarabinerBridge
 
 
 # Map GTK/GDK mouse button numbers to Karabiner pointing_button names.
-# Note: On X11/Wayland, buttons 4-7 are legacy scroll wheel indices; side/extra
+# On X11/Wayland, buttons 4-7 are legacy scroll wheel indices; side/extra
 # buttons start at button 8 (BTN_SIDE -> button4), 9 (BTN_EXTRA -> button5), etc.
 def gdk_button_to_karabiner_name(button: int) -> str:
     mapping = {
-        1: "button1 (left)",
-        2: "button3 (middle)",
-        3: "button2 (right)",
-        8: "button4 (side/back)",
-        9: "button5 (extra/forward)",
+        1: "button1 (左键 / Left)",
+        2: "button3 (中键 / Middle)",
+        3: "button2 (右键 / Right)",
+        8: "button4 (侧键后退 / Back)",
+        9: "button5 (侧键前进 / Forward)",
         10: "button6",
         11: "button7",
         12: "button8",
@@ -106,7 +107,7 @@ class EventViewerWindow(Adw.ApplicationWindow):
             margin_end=14,
         )
         capture_title = Gtk.Label(
-            label="Click, press mouse buttons, scroll, or type keys inside this area to inspect events",
+            label="Click, press mouse buttons, scroll, or type keys inside this window to inspect events",
             xalign=0.5,
         )
         capture_title.add_css_class("heading")
@@ -121,40 +122,35 @@ class EventViewerWindow(Adw.ApplicationWindow):
         capture_frame.set_focusable(True)
         ev_box.append(capture_frame)
 
-        # Mouse button click capture (button=0 listens to ALL mouse buttons)
-        click_ctrl = Gtk.GestureClick()
-        click_ctrl.set_button(0)
-        click_ctrl.connect("pressed", self._on_mouse_pressed)
-        click_ctrl.connect("released", self._on_mouse_released)
-        capture_frame.add_controller(click_ctrl)
-
-        # Mouse scroll wheel capture (both vertical and horizontal)
-        scroll_ctrl = Gtk.EventControllerScroll.new(
-            Gtk.EventControllerScrollFlags.BOTH_AXES | Gtk.EventControllerScrollFlags.DISCRETE
-        )
-        scroll_ctrl.connect("scroll", self._on_mouse_scroll)
-        capture_frame.add_controller(scroll_ctrl)
-
         # Toolbar for log options
         opt_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        self.capture_scroll_chk = Gtk.CheckButton(label="Capture scroll wheel events", active=True)
+        self.capture_mouse_chk = Gtk.CheckButton(label="Capture mouse buttons", active=True)
+        self.capture_scroll_chk = Gtk.CheckButton(label="Capture scroll wheel", active=True)
+        self.auto_scroll_chk = Gtk.CheckButton(label="Auto-scroll to latest", active=True)
+        opt_box.append(self.capture_mouse_chk)
         opt_box.append(self.capture_scroll_chk)
+        opt_box.append(self.auto_scroll_chk)
         clear_btn = Gtk.Button(label="Clear")
         clear_btn.connect("clicked", lambda *_: self.events_tv.get_buffer().set_text(""))
         opt_box.append(clear_btn)
         ev_box.append(opt_box)
 
         self.events_tv = Gtk.TextView(editable=False, monospace=True)
-        sc_ev = Gtk.ScrolledWindow(vexpand=True)
-        sc_ev.set_child(self.events_tv)
-        ev_box.append(sc_ev)
+        self.events_end_mark = self.events_tv.get_buffer().create_mark(
+            "end_mark", self.events_tv.get_buffer().get_end_iter(), False
+        )
+        self.events_scroll = Gtk.ScrolledWindow(vexpand=True)
+        self.events_scroll.set_child(self.events_tv)
+        ev_box.append(self.events_scroll)
         self.stack.add_named(ev_box, "events")
 
-        # Key capture controller on window
-        key_ctrl = Gtk.EventControllerKey()
-        key_ctrl.connect("key-pressed", self._on_key_event, "key_down")
-        key_ctrl.connect("key-released", self._on_key_event, "key_up")
-        self.add_controller(key_ctrl)
+        # Window-wide CAPTURE-phase legacy controller: catches ALL mouse buttons (1..16+),
+        # vertical & horizontal scroll events, and keyboard events without child widgets
+        # swallowing them.
+        legacy_ctrl = Gtk.EventControllerLegacy()
+        legacy_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        legacy_ctrl.connect("event", self._on_raw_gdk_event)
+        self.add_controller(legacy_ctrl)
 
         # State views
         self.frontmost_tv = Gtk.TextView(editable=False, monospace=True)
@@ -174,54 +170,85 @@ class EventViewerWindow(Adw.ApplicationWindow):
         self._refresh_state()
         GLib.timeout_add_seconds(2, self._periodic_refresh)
 
+    def _scroll_events_to_bottom(self) -> bool:
+        if not self.auto_scroll_chk.get_active():
+            return False
+        vadj = self.events_scroll.get_vadjustment()
+        if vadj is not None:
+            vadj.set_value(max(0.0, vadj.get_upper() - vadj.get_page_size()))
+        self.events_tv.scroll_to_mark(self.events_end_mark, 0.0, False, 0.0, 1.0)
+        return False
+
     def _append_event_line(self, line: str) -> None:
         buf = self.events_tv.get_buffer()
-        buf.insert(buf.get_end_iter(), line + "\n")
-        mark = buf.get_insert()
-        self.events_tv.scroll_to_mark(mark, 0.0, False, 0.0, 1.0)
+        # Keep buffer bounded to the latest 1000 lines for responsiveness
+        if buf.get_line_count() > 1000:
+            start = buf.get_start_iter()
+            ok, trim_end = buf.get_iter_at_line(200)
+            if ok:
+                buf.delete(start, trim_end)
+        end_iter = buf.get_end_iter()
+        buf.insert(end_iter, line + "\n")
+        buf.move_mark(self.events_end_mark, buf.get_end_iter())
+        if self.auto_scroll_chk.get_active():
+            GLib.idle_add(self._scroll_events_to_bottom)
 
     def _on_nav(self, _lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
         if row:
             self.stack.set_visible_child_name(row.page_id)
 
-    def _on_key_event(
-        self,
-        _ctrl: Gtk.EventControllerKey,
-        keyval: int,
-        keycode: int,
-        state: Gdk.ModifierType,
-        kind: str,
-    ) -> bool:
-        key_name = Gdk.keyval_name(keyval) or str(keyval)
-        ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
-        self._append_event_line(
-            f"[{ts}] {kind:12s}  key={key_name:<22s}  keycode={keycode:<4d}  mods=0x{int(state):x}"
-        )
-        return False
-
-    def _on_mouse_pressed(self, gesture: Gtk.GestureClick, _n_press: int, x: float, y: float) -> None:
-        btn = gesture.get_current_button()
-        ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
-        krbn_name = gdk_button_to_karabiner_name(btn)
-        self._append_event_line(
-            f"[{ts}] {'button_down':12s}  pointing_button={krbn_name:<22s}  gdk_btn={btn:<3d}  pos=({int(x)},{int(y)})"
-        )
-
-    def _on_mouse_released(self, gesture: Gtk.GestureClick, _n_press: int, x: float, y: float) -> None:
-        btn = gesture.get_current_button()
-        ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
-        krbn_name = gdk_button_to_karabiner_name(btn)
-        self._append_event_line(
-            f"[{ts}] {'button_up':12s}  pointing_button={krbn_name:<22s}  gdk_btn={btn:<3d}  pos=({int(x)},{int(y)})"
-        )
-
-    def _on_mouse_scroll(self, _ctrl: Gtk.EventControllerScroll, dx: float, dy: float) -> bool:
-        if not self.capture_scroll_chk.get_active():
+    def _on_raw_gdk_event(self, _ctrl: Gtk.EventControllerLegacy, event: Gdk.Event) -> bool:
+        if self.stack.get_visible_child_name() != "events":
             return False
+
+        etype = event.get_event_type()
         ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
-        self._append_event_line(
-            f"[{ts}] {'mouse_wheel':12s}  horizontal_wheel={dx:+.2f}  vertical_wheel={dy:+.2f}"
-        )
+
+        if etype in (Gdk.EventType.KEY_PRESS, Gdk.EventType.KEY_RELEASE):
+            kind = "key_down" if etype == Gdk.EventType.KEY_PRESS else "key_up"
+            keyval = event.get_keyval()
+            keycode = event.get_keycode()
+            state = event.get_modifier_state()
+            key_name = Gdk.keyval_name(keyval) or str(keyval)
+            self._append_event_line(
+                f"[{ts}] {kind:12s}  key={key_name:<22s}  keycode={keycode:<4d}  mods=0x{int(state):x}"
+            )
+            return False
+
+        if etype in (Gdk.EventType.BUTTON_PRESS, Gdk.EventType.BUTTON_RELEASE):
+            if not self.capture_mouse_chk.get_active():
+                return False
+            kind = "button_down" if etype == Gdk.EventType.BUTTON_PRESS else "button_up"
+            btn = event.get_button()
+            has_pos, x, y = event.get_position()
+            pos_str = f"({int(x)},{int(y)})" if has_pos else "(?,?)"
+            krbn_name = gdk_button_to_karabiner_name(btn)
+            self._append_event_line(
+                f"[{ts}] {kind:12s}  pointing_button={krbn_name:<26s}  gdk_btn={btn:<3d}  pos={pos_str}"
+            )
+            return False
+
+        if etype == Gdk.EventType.SCROLL:
+            if not self.capture_scroll_chk.get_active():
+                return False
+            direction = event.get_direction()
+            if direction == Gdk.ScrollDirection.SMOOTH:
+                dx, dy = event.get_deltas()
+            elif direction == Gdk.ScrollDirection.UP:
+                dx, dy = 0.0, -1.0
+            elif direction == Gdk.ScrollDirection.DOWN:
+                dx, dy = 0.0, 1.0
+            elif direction == Gdk.ScrollDirection.LEFT:
+                dx, dy = -1.0, 0.0
+            elif direction == Gdk.ScrollDirection.RIGHT:
+                dx, dy = 1.0, 0.0
+            else:
+                dx, dy = 0.0, 0.0
+            self._append_event_line(
+                f"[{ts}] {'mouse_wheel':12s}  horizontal_wheel={dx:+.2f}  vertical_wheel={dy:+.2f}"
+            )
+            return False
+
         return False
 
     def _refresh_state(self) -> None:
