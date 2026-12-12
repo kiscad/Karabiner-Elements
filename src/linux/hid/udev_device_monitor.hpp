@@ -4,6 +4,7 @@
 
 #include "device_properties.hpp"
 #include "logger.hpp"
+#include "logitech_hidpp_device_name.hpp"
 #include <atomic>
 #include <cstring>
 #include <fcntl.h>
@@ -210,6 +211,30 @@ private:
       manufacturer = m2;
     }
 
+    // Resolve real paired device model name for Logitech Bolt / Unifying / Lightspeed receivers
+    if (logitech_hidpp_device_name_resolver::is_logitech_receiver(vendor, product)) {
+      if (const char* usb_path = udev_device_get_syspath(
+              udev_device_get_parent_with_subsystem_devtype(dev, "usb", "usb_device"))) {
+        std::string key(usb_path);
+        auto it = logitech_receiver_cache_.find(key);
+        if (it == logitech_receiver_cache_.end()) {
+          it = logitech_receiver_cache_.emplace(
+              key, logitech_hidpp_device_name_resolver::query_paired_devices(udev, dev)).first;
+        }
+        if (auto resolved = logitech_hidpp_device_name_resolver::pick_best_name(it->second, is_keyboard, is_pointing)) {
+          if (name.find(*resolved) == std::string::npos) {
+            std::string suffix;
+            if (is_pointing && !is_keyboard) {
+              suffix = " (Mouse)";
+            } else if (is_keyboard && !is_pointing) {
+              suffix = " (Keyboard)";
+            }
+            name = *resolved + suffix;
+          }
+        }
+      }
+    }
+
     auto props = std::make_shared<device_properties>(device_properties::initialization_parameters{
         .device_id = dev_id,
         .vendor_id = pqrs::hid::vendor_id::value_t(vendor),
@@ -325,6 +350,7 @@ private:
   int wakeup_fd_{-1};
   std::thread worker_;
   std::unordered_map<std::string, device_id> syspath_to_id_;
+  std::unordered_map<std::string, std::vector<logitech_hidpp_device_name_resolver::paired_device_info>> logitech_receiver_cache_;
 };
 
 } // namespace krbn::linux_hid
