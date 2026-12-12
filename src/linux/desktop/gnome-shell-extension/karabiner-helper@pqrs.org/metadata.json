@@ -1,0 +1,8 @@
+{
+  "uuid": "karabiner-helper@pqrs.org",
+  "name": "Karabiner-Elements GNOME Helper",
+  "description": "Exposes active window, window activation, and pointer helpers over Session D-Bus for Karabiner-Elements on GNOME Wayland.",
+  "shell-version": ["45", "46", "47", "48"],
+  "version": 1,
+  "url": "https://karabiner-elements.pqrs.org/"
+}
