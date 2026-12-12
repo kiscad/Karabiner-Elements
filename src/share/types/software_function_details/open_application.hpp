@@ -1,6 +1,8 @@
 #pragma once
 
+#if defined(__APPLE__)
 #include <CoreGraphics/CoreGraphics.h>
+#endif
 #include <optional>
 #include <pqrs/hash.hpp>
 #include <pqrs/json.hpp>

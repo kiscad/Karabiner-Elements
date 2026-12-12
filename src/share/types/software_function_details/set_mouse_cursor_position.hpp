@@ -1,6 +1,24 @@
 #pragma once
 
+#if defined(__APPLE__)
 #include <CoreGraphics/CoreGraphics.h>
+#else
+struct CGPoint {
+  double x{0.0};
+  double y{0.0};
+};
+struct CGSize {
+  double width{0.0};
+  double height{0.0};
+};
+struct CGRect {
+  CGPoint origin{};
+  CGSize size{};
+};
+inline CGPoint CGPointMake(double x, double y) {
+  return CGPoint{x, y};
+}
+#endif
 #include <optional>
 #include <pqrs/hash.hpp>
 #include <pqrs/json.hpp>

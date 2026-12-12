@@ -3,11 +3,14 @@
 #include "json_utility.hpp"
 #include "logger.hpp"
 #include "types.hpp"
+#if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
+#include <pqrs/osx/launchctl.hpp>
+#endif
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
-#include <pqrs/osx/launchctl.hpp>
+#include <fstream>
 #include <spdlog/fmt/fmt.h>
 #include <string>
 #include <string_view>
@@ -19,7 +22,11 @@ public:
   static constexpr size_t xpc_max_message_size = 32 * 1024;
 
   [[nodiscard]] static const std::filesystem::path& get_system_application_support_root_directory() {
+#if defined(__linux__)
+    static auto path = std::filesystem::path("/var/lib/karabiner");
+#else
     static auto path = std::filesystem::path("/Library/Application Support/org.pqrs");
+#endif
     return path;
   }
 
@@ -29,7 +36,11 @@ public:
   }
 
   [[nodiscard]] static const std::filesystem::path& get_tmp_directory() {
+#if defined(__linux__)
+    static auto path = std::filesystem::path("/run/karabiner");
+#else
     static auto path = std::filesystem::path("/Library/Application Support/org.pqrs/tmp");
+#endif
     return path;
   }
 
@@ -61,7 +72,11 @@ public:
   }
 
   [[nodiscard]] static const std::filesystem::path& get_system_configuration_directory() {
+#if defined(__linux__)
+    static auto path = std::filesystem::path("/etc/karabiner");
+#else
     static auto path = std::filesystem::path("/Library/Application Support/org.pqrs/config");
+#endif
     return path;
   }
 

@@ -2,12 +2,15 @@
 
 #include "logger.hpp"
 #include "types.hpp"
+#if defined(__APPLE__)
 #include <IOKit/IOKitLib.h>
 #include <IOKit/hid/IOHIDDevice.h>
 #include <IOKit/hid/IOHIDKeys.h>
-#include <cstdint>
 #include <pqrs/osx/iokit_hid_device.hpp>
+#endif
+#include <cstdint>
 #include <pqrs/string.hpp>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -19,7 +22,9 @@ public:
     if (manufacturer == pqrs::hid::manufacturer_string::value_t("pqrs.org")) {
       const auto& product_name = type_safe::get(product);
       if (product_name.starts_with("Karabiner DriverKit VirtualHIDKeyboard") ||
-          product_name.starts_with("Karabiner DriverKit VirtualHIDPointing")) {
+          product_name.starts_with("Karabiner DriverKit VirtualHIDPointing") ||
+          product_name.starts_with("Karabiner VirtualHIDKeyboard") ||
+          product_name.starts_with("Karabiner VirtualHIDPointing")) {
         return true;
       }
     }
@@ -27,6 +32,7 @@ public:
     return false;
   }
 
+#if defined(__APPLE__)
   [[nodiscard]] static std::string make_device_name(IOHIDDeviceRef _Nonnull device) {
     std::stringstream stream;
     pqrs::osx::iokit_hid_device hid_device(device);
@@ -54,5 +60,6 @@ public:
                        make_device_name(device),
                        type_safe::get(device_id));
   }
+#endif
 };
 } // namespace krbn

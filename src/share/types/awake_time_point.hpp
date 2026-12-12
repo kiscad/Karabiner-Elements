@@ -14,9 +14,13 @@ public:
   static constexpr bool is_steady = true;
 
   static time_point now() noexcept {
-    // CLOCK_UPTIME_RAW is monotonic and does not advance while the system is asleep.
+    // CLOCK_UPTIME_RAW (macOS) / CLOCK_MONOTONIC (Linux) are monotonic and do not advance while the system is asleep.
     timespec time{};
+#if defined(__linux__)
+    clock_gettime(CLOCK_MONOTONIC, &time);
+#else
     clock_gettime(CLOCK_UPTIME_RAW, &time);
+#endif
 
     return time_point(
         std::chrono::duration_cast<duration>(

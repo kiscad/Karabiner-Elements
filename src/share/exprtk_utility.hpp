@@ -138,10 +138,8 @@ public:
   }
 
   template <typename T>
-  T value() const noexcept = delete;
-
-  template <>
-  int64_t value<int64_t>() const noexcept {
+  T value() const noexcept {
+    static_assert(std::is_same_v<T, int64_t>, "expression_wrapper::value<T>() only supports int64_t");
     auto v = value();
 
     if (!std::isfinite(v)) {
@@ -155,7 +153,7 @@ public:
       return 0;
     }
 
-    return v;
+    return static_cast<int64_t>(v);
   }
 
 private:

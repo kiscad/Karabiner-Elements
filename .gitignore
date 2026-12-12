@@ -8,3 +8,5 @@ a.out
 pkgroot/
 build/
 tmp/
+__pycache__/
+*.pyc

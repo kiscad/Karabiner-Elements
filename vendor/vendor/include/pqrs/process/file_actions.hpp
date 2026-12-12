@@ -46,8 +46,13 @@ public:
   }
 
   int addinherit_np(int file_descriptor) noexcept {
+#if defined(__APPLE__)
     return posix_spawn_file_actions_addinherit_np(&actions_,
                                                   file_descriptor);
+#else
+    static_cast<void>(file_descriptor);
+    return 0;
+#endif
   }
 
 private:

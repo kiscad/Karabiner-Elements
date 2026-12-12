@@ -4,7 +4,9 @@
 #include "types.hpp"
 #include <optional>
 #include <pqrs/gsl.hpp>
+#if defined(__APPLE__)
 #include <pqrs/osx/iokit_hid_device.hpp>
+#endif
 #include <pqrs/osx/iokit_types.hpp>
 
 namespace krbn {
@@ -148,6 +150,7 @@ public:
   device_properties() : device_properties(initialization_parameters{}) {
   }
 
+#if defined(__APPLE__)
   static pqrs::not_null_shared_ptr_t<device_properties> make_device_properties(device_id device_id,
                                                                                IOHIDDeviceRef device,
                                                                                const std::vector<std::string>& additional_device_identifier_fields = {}) {
@@ -234,6 +237,7 @@ public:
         .additional_device_identifier_fields = additional_device_identifier_fields,
     });
   }
+#endif
 
   [[nodiscard]] static pqrs::not_null_shared_ptr_t<device_properties> make_device_properties(const nlohmann::json& json) {
     initialization_parameters parameters;

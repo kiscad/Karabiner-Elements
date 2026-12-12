@@ -1,5 +1,89 @@
 #pragma once
 
+#if defined(__linux__)
+
+#include <cstdlib>
+#include <optional>
+#include <pqrs/process.hpp>
+#include <spdlog/fmt/fmt.h>
+#include <string>
+#include <string_view>
+
+namespace krbn::services_utility {
+
+inline std::optional<bool> command_result_to_optional_bool(const std::optional<int>& exit_code) {
+  if (exit_code == std::optional<int>(0)) {
+    return true;
+  }
+  if (exit_code != std::nullopt) {
+    return false;
+  }
+  return std::nullopt;
+}
+
+inline void register_core_daemons() {
+  // Managed by systemd system service (karabiner-core-service.service).
+}
+
+inline void register_core_agents() {
+  pqrs::process::system("systemctl --user enable --now karabiner-console-user-server.service karabiner-core-service-agent.service >/dev/null 2>&1");
+}
+
+inline void unregister_core_agents() {
+  pqrs::process::system("systemctl --user disable --now karabiner-console-user-server.service karabiner-core-service-agent.service karabiner-tray.service >/dev/null 2>&1");
+}
+
+inline void restart_console_user_server_agent() {
+  pqrs::process::system("systemctl --user restart karabiner-console-user-server.service >/dev/null 2>&1");
+}
+
+inline void register_multitouch_extension_agent() {
+  pqrs::process::system("systemctl --user enable --now karabiner-multitouch-extension.service >/dev/null 2>&1");
+}
+
+inline void unregister_multitouch_extension_agent() {
+  pqrs::process::system("systemctl --user disable --now karabiner-multitouch-extension.service >/dev/null 2>&1");
+}
+
+inline void bootout_and_disable_old_agents() {}
+
+inline void unregister_all_agents() {
+  unregister_multitouch_extension_agent();
+  unregister_core_agents();
+}
+
+inline std::optional<bool> core_daemons_enabled() {
+  return command_result_to_optional_bool(
+      pqrs::process::system("systemctl is-enabled --quiet karabiner-core-service.service"));
+}
+
+inline std::optional<bool> core_agents_enabled() {
+  return command_result_to_optional_bool(
+      pqrs::process::system("systemctl --user is-enabled --quiet karabiner-console-user-server.service"));
+}
+
+inline std::optional<bool> core_daemons_running() {
+  return command_result_to_optional_bool(
+      pqrs::process::system("systemctl is-active --quiet karabiner-core-service.service"));
+}
+
+inline std::optional<bool> core_agents_running() {
+  return command_result_to_optional_bool(
+      pqrs::process::system("systemctl --user is-active --quiet karabiner-console-user-server.service"));
+}
+
+inline bool daemon_running(const std::string& service_name) {
+  return pqrs::process::system(fmt::format("systemctl is-active --quiet '{0}'", service_name)) == std::optional<int>(0);
+}
+
+inline bool agent_running(const std::string& service_name) {
+  return pqrs::process::system(fmt::format("systemctl --user is-active --quiet '{0}'", service_name)) == std::optional<int>(0);
+}
+
+} // namespace krbn::services_utility
+
+#else
+
 #include <pqrs/osx/launchctl.hpp>
 #include <pqrs/process.hpp>
 #include <spdlog/fmt/fmt.h>
@@ -168,3 +252,5 @@ inline bool agent_running(const std::string& service_name) {
 }
 
 } // namespace krbn::services_utility
+
+#endif

@@ -1,0 +1,36 @@
+#pragma once
+
+#include <pqrs/json.hpp>
+#include <pqrs/osx/iokit_types.hpp>
+
+namespace pqrs::osx {
+namespace iokit_hid_location_id {
+inline void to_json(nlohmann::json& j, const value_t& value) {
+  j = type_safe::get(value);
+}
+
+inline void from_json(const nlohmann::json& j, value_t& value) {
+  value = value_t(json::get_checked_integer<type_safe::underlying_type<value_t>>(j, "json"));
+}
+} // namespace iokit_hid_location_id
+
+namespace iokit_keyboard_type {
+inline void to_json(nlohmann::json& j, const value_t& value) {
+  j = type_safe::get(value);
+}
+
+inline void from_json(const nlohmann::json& j, value_t& value) {
+  value = value_t(json::get_checked_integer<type_safe::underlying_type<value_t>>(j, "json"));
+}
+} // namespace iokit_keyboard_type
+
+namespace iokit_registry_entry_id {
+inline void to_json(nlohmann::json& j, const value_t& value) {
+  j = type_safe::get(value);
+}
+
+inline void from_json(const nlohmann::json& j, value_t& value) {
+  value = value_t(json::get_checked_integer<type_safe::underlying_type<value_t>>(j, "json"));
+}
+} // namespace iokit_registry_entry_id
+} // namespace pqrs::osx
