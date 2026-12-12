@@ -41,11 +41,21 @@ install -Dm644 "${ROOT_DIR}/packaging/common/udev/99-karabiner-elements.rules" \
 install -Dm644 "${ROOT_DIR}/packaging/common/modules-load/karabiner-uinput.conf" \
     "${STAGE_DIR}/usr/lib/modules-load.d/karabiner-uinput.conf"
 
-# Install desktop entries
+# Install desktop entries & icons
 install -Dm644 "${ROOT_DIR}/packaging/common/desktop/karabiner-settings.desktop" \
     "${STAGE_DIR}/usr/share/applications/karabiner-settings.desktop"
 install -Dm644 "${ROOT_DIR}/packaging/common/desktop/karabiner-event-viewer.desktop" \
     "${STAGE_DIR}/usr/share/applications/karabiner-event-viewer.desktop"
+install -Dm644 "${ROOT_DIR}/packaging/common/icons/karabiner-elements.svg" \
+    "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps/karabiner-elements.svg"
+install -Dm644 "${ROOT_DIR}/packaging/common/icons/karabiner-event-viewer.svg" \
+    "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps/karabiner-event-viewer.svg"
+install -Dm644 "${ROOT_DIR}/packaging/common/icons/karabiner-elements-symbolic.svg" \
+    "${STAGE_DIR}/usr/share/icons/hicolor/scalable/status/karabiner-elements-symbolic.svg"
+install -Dm644 "${ROOT_DIR}/packaging/common/icons/karabiner-elements-symbolic.svg" \
+    "${STAGE_DIR}/usr/share/karabiner-elements/icons/karabiner-elements-symbolic.svg"
+install -Dm644 "${ROOT_DIR}/packaging/common/icons/karabiner-elements.svg" \
+    "${STAGE_DIR}/usr/share/karabiner-elements/icons/karabiner-elements.svg"
 
 # Debian control metadata
 mkdir -p "${STAGE_DIR}/DEBIAN"

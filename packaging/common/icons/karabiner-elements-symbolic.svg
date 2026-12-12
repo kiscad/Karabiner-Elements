@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <!-- Clean monochrome rounded keycap with geometric K for GNOME top bar / Waybar -->
+  <rect x="2.25" y="2.25" width="19.5" height="19.5" rx="5.25"
+        fill="none" stroke="#FFFFFF" stroke-width="2"/>
+  <path d="M8.2 7.2 V16.8 M15.6 7.2 L9.5 12 L15.6 16.8"
+        fill="none" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
