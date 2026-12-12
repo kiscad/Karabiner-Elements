@@ -15,6 +15,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from karabiner_gui.bridge import KarabinerBridge, Localization, load_simple_modifications_catalog
+from karabiner_gui.key_picker import KeyCatalog, KeyPickerButton
 
 
 class SettingsWindow(Adw.ApplicationWindow):
@@ -26,7 +27,7 @@ class SettingsWindow(Adw.ApplicationWindow):
         ui_lang = self.config.get("global", {}).get("ui_language", "auto")
         self.loc = Localization(ui_lang)
         self.catalog = load_simple_modifications_catalog()
-        self.key_choices = self._extract_key_choices()
+        self.key_catalog = KeyCatalog(self.catalog, self.loc)
 
         self.set_title(f"Karabiner-Elements {self.bridge.version()}")
         self.set_default_size(1100, 680)
@@ -161,38 +162,91 @@ class SettingsWindow(Adw.ApplicationWindow):
 
         profile = self._selected_profile()
         mods: list[dict[str, Any]] = profile.setdefault(field, [])
+        page_name = "simple" if field == "simple_modifications" else "fn"
 
         for idx, m in enumerate(mods):
-            from_k = m.get("from", {}).get("key_code", json.dumps(m.get("from", {})))
-            to_list = m.get("to", [])
-            to_k = to_list[0].get("key_code", json.dumps(to_list[0])) if to_list else ""
-            row = Adw.ActionRow(title=f"{from_k}  →  {to_k}")
+            row_box = Gtk.Box(
+                orientation=Gtk.Orientation.HORIZONTAL,
+                spacing=8,
+                margin_top=6,
+                margin_bottom=6,
+                margin_start=8,
+                margin_end=8,
+            )
+
+            from_picker = KeyPickerButton(
+                self.key_catalog,
+                is_from=True,
+                selected_data=m.get("from"),
+                placeholder="From key / mouse button...",
+                on_selected=lambda data, i=idx: self._update_simple_mod(field, i, "from", data[0]),
+            )
+            arrow = Gtk.Label(label="→")
+            to_picker = KeyPickerButton(
+                self.key_catalog,
+                is_from=False,
+                selected_data=m.get("to"),
+                placeholder="To key / mouse button...",
+                on_selected=lambda data, i=idx: self._update_simple_mod(field, i, "to", data),
+            )
             del_btn = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER)
             del_btn.connect("clicked", lambda _b, i=idx: self._delete_simple_mod(field, i))
-            row.add_suffix(del_btn)
+
+            row_box.append(from_picker)
+            row_box.append(arrow)
+            row_box.append(to_picker)
+            row_box.append(del_btn)
+            row = Gtk.ListBoxRow(activatable=False, selectable=False)
+            row.set_child(row_box)
             group.add(row)
 
-        add_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        from_entry = Gtk.Entry(placeholder_text="From key_code (e.g. caps_lock)", hexpand=True)
-        to_entry = Gtk.Entry(placeholder_text="To key_code (e.g. escape)", hexpand=True)
+        add_group = Adw.PreferencesGroup(title=self.loc.t("shared.action.add_item", "Add item"))
+        add_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=8,
+            margin_top=6,
+            margin_bottom=6,
+            margin_start=8,
+            margin_end=8,
+        )
+        new_from_picker = KeyPickerButton(
+            self.key_catalog,
+            is_from=True,
+            placeholder="Select From key / mouse button...",
+        )
+        new_to_picker = KeyPickerButton(
+            self.key_catalog,
+            is_from=False,
+            placeholder="Select To key / mouse button...",
+        )
         add_btn = Gtk.Button(label=self.loc.t("shared.action.add_item", "Add item"))
         add_btn.add_css_class("suggested-action")
 
         def on_add(_btn: Gtk.Button) -> None:
-            fk = from_entry.get_text().strip()
-            tk = to_entry.get_text().strip()
-            if fk and tk:
-                mods.append({"from": {"key_code": fk}, "to": [{"key_code": tk}]})
+            if new_from_picker.selected_data and new_to_picker.selected_data:
+                mods.append({"from": new_from_picker.selected_data[0], "to": new_to_picker.selected_data})
                 self._save("Added modification")
                 self._rebuild_pages()
-                self.stack.set_visible_child_name("simple" if field == "simple_modifications" else "fn")
+                self.stack.set_visible_child_name(page_name)
+            else:
+                self.toast_overlay.add_toast(Adw.Toast.new("Please select both From and To keys"))
 
         add_btn.connect("clicked", on_add)
-        add_box.append(from_entry)
-        add_box.append(to_entry)
+        add_box.append(new_from_picker)
+        add_box.append(Gtk.Label(label="→"))
+        add_box.append(new_to_picker)
         add_box.append(add_btn)
-        box.append(add_box)
+        add_row = Gtk.ListBoxRow(activatable=False, selectable=False)
+        add_row.set_child(add_box)
+        add_group.add(add_row)
+        box.append(add_group)
         return self._wrap_scroll(box)
+
+    def _update_simple_mod(self, field: str, index: int, side: str, value: Any) -> None:
+        mods = self._selected_profile().setdefault(field, [])
+        if 0 <= index < len(mods):
+            mods[index][side] = value
+            self._save("Updated modification")
 
     def _delete_simple_mod(self, field: str, index: int) -> None:
         mods = self._selected_profile().setdefault(field, [])
@@ -305,9 +359,27 @@ class SettingsWindow(Adw.ApplicationWindow):
             group.add(row)
         return self._wrap_scroll(box)
 
+    def _find_or_create_device_config(self, identifiers: dict[str, Any]) -> dict[str, Any]:
+        profile = self._selected_profile()
+        devices_cfg: list[dict[str, Any]] = profile.setdefault("devices", [])
+        match_keys = ("vendor_id", "product_id", "is_keyboard", "is_pointing_device", "is_game_pad", "is_consumer")
+        for cfg in devices_cfg:
+            c_id = cfg.get("identifiers", {})
+            if all(c_id.get(k) == identifiers.get(k) for k in match_keys):
+                return cfg
+        new_cfg = {
+            "identifiers": {k: identifiers.get(k) for k in match_keys if k in identifiers},
+            "ignore": bool(identifiers.get("is_pointing_device") and not identifiers.get("is_keyboard")),
+        }
+        devices_cfg.append(new_cfg)
+        return new_cfg
+
     def _build_devices_page(self) -> Gtk.Widget:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        group = Adw.PreferencesGroup(title="Connected Devices")
+        group = Adw.PreferencesGroup(
+            title="Connected Devices",
+            description="Enable 'Modify events' on your mouse to remap mouse buttons and scroll wheel.",
+        )
         box.append(group)
 
         devices = self.bridge.connected_devices()
@@ -315,11 +387,30 @@ class SettingsWindow(Adw.ApplicationWindow):
             group.add(Adw.ActionRow(title="No devices reported (ensure karabiner-core-service is running)"))
         else:
             for d in devices:
-                ident = d.get("identifiers", {})
+                ident = d.get("device_identifiers") or d.get("identifiers") or {}
                 title = d.get("product") or f"VID:0x{ident.get('vendor_id', 0):04x} PID:0x{ident.get('product_id', 0):04x}"
                 kinds = [k for k in ("is_keyboard", "is_pointing_device", "is_game_pad", "is_consumer") if ident.get(k)]
                 subtitle = f"{d.get('transport', '')} | {', '.join(kinds)}"
-                group.add(Adw.ActionRow(title=title, subtitle=subtitle))
+
+                profile = self._selected_profile()
+                default_ignore = bool(ident.get("is_pointing_device") and not ident.get("is_keyboard"))
+                is_ignored = default_ignore
+                match_keys = ("vendor_id", "product_id", "is_keyboard", "is_pointing_device", "is_game_pad", "is_consumer")
+                for cfg in profile.get("devices", []):
+                    c_id = cfg.get("identifiers", {})
+                    if all(c_id.get(k) == ident.get(k) for k in match_keys):
+                        is_ignored = bool(cfg.get("ignore", default_ignore))
+                        break
+
+                row = Adw.SwitchRow(title=title, subtitle=subtitle, active=not is_ignored)
+
+                def on_modify_toggle(r: Adw.SwitchRow, _pspec: Any, dev_ident: dict[str, Any] = ident) -> None:
+                    cfg = self._find_or_create_device_config(dev_ident)
+                    cfg["ignore"] = not r.get_active()
+                    self._save("Updated device modification state")
+
+                row.connect("notify::active", on_modify_toggle)
+                group.add(row)
         return self._wrap_scroll(box)
 
     def _build_virtual_kb_page(self) -> Gtk.Widget:
