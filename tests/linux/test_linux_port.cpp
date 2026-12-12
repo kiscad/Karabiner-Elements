@@ -33,6 +33,14 @@ int main() {
     expect(mouse_pair.has_value());
     expect(mouse_pair->get_usage_page() == pqrs::hid::usage_page::button);
     expect(mouse_pair->get_usage() == pqrs::hid::usage::button::button_1);
+
+    // Multi-button mouse support (buttons 9..16)
+    auto btn9 = krbn::linux_hid::evdev_hid_mapping::evdev_to_hid(0x118);
+    expect(btn9.has_value());
+    expect(btn9->get_usage() == pqrs::hid::usage::button::button_9);
+    auto btn16_code = krbn::linux_hid::evdev_hid_mapping::pointing_button_to_evdev(16);
+    expect(btn16_code.has_value());
+    expect(*btn16_code == 0x11f);
   };
 
   "uinput_report_differ keyboard & pointing"_test = [] {

@@ -204,7 +204,7 @@ public:
         {KEY_COFFEE, up::consumer, cs::al_terminal_lock_or_screensaver},
         {KEY_SLEEP, up::generic_desktop, gd::system_sleep},
 
-        // Mouse & Pointing buttons
+        // Mouse & Pointing buttons (BTN_MOUSE = 0x110 .. 0x11f, up to 16 mouse buttons in Linux input.h)
         {BTN_LEFT, up::button, bt::button_1},
         {BTN_RIGHT, up::button, bt::button_2},
         {BTN_MIDDLE, up::button, bt::button_3},
@@ -213,6 +213,14 @@ public:
         {BTN_FORWARD, up::button, bt::button_6},
         {BTN_BACK, up::button, bt::button_7},
         {BTN_TASK, up::button, bt::button_8},
+        {0x118, up::button, bt::button_9},
+        {0x119, up::button, bt::button_10},
+        {0x11a, up::button, bt::button_11},
+        {0x11b, up::button, bt::button_12},
+        {0x11c, up::button, bt::button_13},
+        {0x11d, up::button, bt::button_14},
+        {0x11e, up::button, bt::button_15},
+        {0x11f, up::button, bt::button_16},
 
         // Gamepad buttons (mapped to button_1..button_16 when on gamepad)
         {BTN_SOUTH, up::button, bt::button_1},
@@ -293,26 +301,10 @@ public:
   }
 
   static std::optional<uint16_t> pointing_button_to_evdev(uint8_t button_index) {
-    switch (button_index) {
-      case 1:
-        return BTN_LEFT;
-      case 2:
-        return BTN_RIGHT;
-      case 3:
-        return BTN_MIDDLE;
-      case 4:
-        return BTN_SIDE;
-      case 5:
-        return BTN_EXTRA;
-      case 6:
-        return BTN_FORWARD;
-      case 7:
-        return BTN_BACK;
-      case 8:
-        return BTN_TASK;
-      default:
-        return std::nullopt;
+    if (button_index >= 1 && button_index <= 16) {
+      return static_cast<uint16_t>(BTN_MOUSE + (button_index - 1));
     }
+    return std::nullopt;
   }
 };
 

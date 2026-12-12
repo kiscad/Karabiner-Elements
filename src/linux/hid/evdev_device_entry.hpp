@@ -251,6 +251,9 @@ private:
             }
             if (auto pair = evdev_hid_mapping::evdev_to_hid(ev.code)) {
               frame_values.emplace_back(ts, ev.value ? 1 : 0, pair->get_usage_page(), pair->get_usage(), 1, 0);
+            } else if (ev.code >= BTN_MOUSE && ev.code < BTN_MOUSE + 32) {
+              auto btn_usage = pqrs::hid::usage::value_t(static_cast<uint32_t>(ev.code - BTN_MOUSE + 1));
+              frame_values.emplace_back(ts, ev.value ? 1 : 0, pqrs::hid::usage_page::button, btn_usage, 1, 0);
             }
           } else if (ev.type == EV_REL) {
             if (ev.code == REL_X) {

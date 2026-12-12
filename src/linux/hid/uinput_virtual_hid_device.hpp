@@ -97,7 +97,7 @@ public:
   std::vector<key_event> diff_pointing_buttons(
       const pqrs::karabiner::driverkit::virtual_hid_device_driver::hid_report::buttons& buttons) {
     std::unordered_set<uint16_t> next_pressed;
-    for (uint8_t b = 1; b <= 8; ++b) {
+    for (uint8_t b = 1; b <= 16; ++b) {
       if (buttons.exists(b)) {
         if (auto code = evdev_hid_mapping::pointing_button_to_evdev(b)) {
           next_pressed.insert(*code);
@@ -378,7 +378,7 @@ private:
     ioctl(fd, UI_SET_EVBIT, EV_REL);
     ioctl(fd, UI_SET_EVBIT, EV_SYN);
 
-    for (uint16_t btn : {BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA, BTN_FORWARD, BTN_BACK, BTN_TASK}) {
+    for (uint16_t btn = BTN_MOUSE; btn <= 0x11f; ++btn) {
       ioctl(fd, UI_SET_KEYBIT, btn);
     }
     for (uint16_t rel : {REL_X, REL_Y, REL_WHEEL, REL_HWHEEL}) {
