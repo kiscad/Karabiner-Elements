@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "remove" ] || [ "$1" = "upgrade" ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl stop karabiner-core-service.service 2>/dev/null || true
+        systemctl disable karabiner-core-service.service 2>/dev/null || true
+        systemctl --global disable karabiner-console-user-server.service 2>/dev/null || true
+        systemctl --global disable karabiner-core-service-agent.service 2>/dev/null || true
+        systemctl --global disable karabiner-multitouch-extension.service 2>/dev/null || true
+        systemctl --global disable karabiner-tray.service 2>/dev/null || true
+    fi
+fi
+
+exit 0

@@ -1,0 +1,16 @@
+[Unit]
+Description=Karabiner-Elements Core Service (Privileged HID Daemon)
+After=systemd-udevd.service local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/karabiner-core-service
+Restart=always
+RestartSec=2
+RuntimeDirectory=karabiner
+RuntimeDirectoryMode=0755
+LogsDirectory=karabiner
+LogsDirectoryMode=0755
+
+[Install]
+WantedBy=multi-user.target

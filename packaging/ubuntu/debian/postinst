@@ -1,0 +1,22 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    modprobe uinput 2>/dev/null || true
+    udevadm control --reload-rules 2>/dev/null || true
+    udevadm trigger 2>/dev/null || true
+
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl daemon-reload 2>/dev/null || true
+        systemctl enable --now karabiner-core-service.service 2>/dev/null || true
+        systemctl --global enable karabiner-console-user-server.service 2>/dev/null || true
+        systemctl --global enable karabiner-core-service-agent.service 2>/dev/null || true
+        systemctl --global enable karabiner-tray.service 2>/dev/null || true
+    fi
+
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database /usr/share/applications 2>/dev/null || true
+    fi
+fi
+
+exit 0

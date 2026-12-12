@@ -1,0 +1,12 @@
+[Unit]
+Description=Karabiner-Elements Console User Server
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/karabiner-console-user-server
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,13 @@
+Package: karabiner-elements
+Version: @VERSION@
+Section: utils
+Priority: optional
+Architecture: @ARCH@
+Maintainer: Karabiner-Elements Linux Port <karabiner@pqrs.org>
+Depends: libc6, libstdc++6, libevdev2, libudev1, python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-notify-0.7
+Recommends: xdotool
+Description: A powerful and stable keyboard customizer for Linux (Ubuntu 24.04+)
+ Full Linux port of Karabiner-Elements supporting karabiner.json simple and
+ complex modifications, per-device rules, virtual HID keyboard/pointing via
+ uinput, desktop integration (GNOME Wayland, X11, and Hyprland/Omarchy),
+ multitouch extension, CLI, and GTK4/Libadwaita Settings and EventViewer apps.

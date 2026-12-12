@@ -1,0 +1,12 @@
+[Unit]
+Description=Karabiner-Elements Core Service Desktop Agent
+After=graphical-session.target karabiner-console-user-server.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/karabiner-core-service --agent
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

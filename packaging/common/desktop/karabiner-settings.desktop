@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Karabiner-Elements
+GenericName=Keyboard Customizer
+Comment=A powerful and stable keyboard customizer for Linux
+Exec=/usr/bin/karabiner-settings
+Icon=input-keyboard
+Terminal=false
+Categories=Settings;Utility;
+Keywords=keyboard;remap;karabiner;shortcut;
+StartupWMClass=org.pqrs.Karabiner.Settings

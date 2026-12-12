@@ -43,7 +43,17 @@ void run_errors_test() {
           handle_json(e);
           expect(false);
         } catch (pqrs::json::unmarshal_error& ex) {
-          expect(std::string_view(e.at("error").get<std::string>()) == ex.what());
+          auto expected = e.at("error").get<std::string>();
+          std::string actual = ex.what();
+#if defined(__GLIBCXX__)
+          // Normalize libstdc++ std::regex_error message to match libc++ test expectation.
+          const std::string libstdcxx_msg = "Mismatched '(' and ')' in regular expression";
+          const std::string libcxx_msg = "The expression contained mismatched ( and ).";
+          if (auto pos = actual.find(libstdcxx_msg); pos != std::string::npos) {
+            actual.replace(pos, libstdcxx_msg.size(), libcxx_msg);
+          }
+#endif
+          expect(expected == actual);
         } catch (...) {
           expect(false);
         }
