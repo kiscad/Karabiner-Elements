@@ -240,7 +240,7 @@ class KarabinerTray:
             "Id": GLib.Variant("s", "karabiner-elements"),
             "Title": GLib.Variant("s", f"Karabiner-Elements ({profile_name})"),
             "Status": GLib.Variant("s", "Active"),
-            "IconName": GLib.Variant("s", "karabiner-elements-symbolic"),
+            "IconName": GLib.Variant("s", "karabiner-elements"),
             "IconThemePath": GLib.Variant("s", self.icon_theme_path),
             "IconPixmap": GLib.Variant("a(iiay)", []),
             "OverlayIconName": GLib.Variant("s", ""),
@@ -248,7 +248,7 @@ class KarabinerTray:
             "ToolTip": GLib.Variant(
                 "(sa(iiay)ss)",
                 (
-                    "karabiner-elements-symbolic",
+                    "karabiner-elements",
                     [],
                     "Karabiner-Elements",
                     f"Profile: {profile_name}",

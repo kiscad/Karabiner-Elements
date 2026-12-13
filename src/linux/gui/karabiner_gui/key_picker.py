@@ -46,6 +46,22 @@ class PickerEntry:
         )
 
 
+FRIENDLY_PC_KEY_LABELS: dict[str, dict[str, str]] = {
+    "left_control": {"en": "Left Ctrl (left_control)", "zh-Hans": "左 Ctrl (left_control)"},
+    "right_control": {"en": "Right Ctrl (right_control)", "zh-Hans": "右 Ctrl (right_control)"},
+    "left_shift": {"en": "Left Shift (left_shift)", "zh-Hans": "左 Shift (left_shift)"},
+    "right_shift": {"en": "Right Shift (right_shift)", "zh-Hans": "右 Shift (right_shift)"},
+    "left_option": {"en": "Left Alt (left_option)", "zh-Hans": "左 Alt (left_option)"},
+    "right_option": {"en": "Right Alt (right_option)", "zh-Hans": "右 Alt (right_option)"},
+    "left_command": {"en": "Left Super / Win (left_command)", "zh-Hans": "左 Super / Win 键 (left_command)"},
+    "right_command": {"en": "Right Super / Win (right_command)", "zh-Hans": "右 Super / Win 键 (right_command)"},
+    "delete_or_backspace": {"en": "Backspace (delete_or_backspace)", "zh-Hans": "退格键 Backspace (delete_or_backspace)"},
+    "delete_forward": {"en": "Delete (delete_forward)", "zh-Hans": "删除键 Delete (delete_forward)"},
+    "return_or_enter": {"en": "Enter (return_or_enter)", "zh-Hans": "回车键 Enter (return_or_enter)"},
+    "application": {"en": "Menu / Application (application)", "zh-Hans": "菜单键 Menu (application)"},
+    "print_screen": {"en": "Print Screen (print_screen)", "zh-Hans": "截屏键 Print Screen (print_screen)"},
+}
+
 FRIENDLY_MOUSE_BUTTON_LABELS: dict[str, dict[str, str]] = {
     "button1": {"en": "Left Click (button1)", "zh-Hans": "鼠标左键 (button1)"},
     "button2": {"en": "Right Click (button2)", "zh-Hans": "鼠标右键 (button2)"},
@@ -79,7 +95,8 @@ class KeyCatalog:
                 continue
 
             # Limit pointing_button entries to button1..button16 (Linux evdev BTN_MOUSE range)
-            # and provide human-friendly names for standard mouse buttons.
+            # and provide human-friendly PC keyboard & mouse button names.
+            kc_name = data[0].get("key_code") if len(data) == 1 and isinstance(data[0], dict) else None
             pb_name = data[0].get("pointing_button") if len(data) == 1 and isinstance(data[0], dict) else None
             if isinstance(pb_name, str) and pb_name.startswith("button"):
                 try:
@@ -90,7 +107,10 @@ class KeyCatalog:
                     continue
 
             label_key = item.get("label_localization_key")
-            if pb_name in FRIENDLY_MOUSE_BUTTON_LABELS:
+            if kc_name in FRIENDLY_PC_KEY_LABELS:
+                friendly = FRIENDLY_PC_KEY_LABELS[kc_name]
+                label = friendly.get(loc.language) or friendly["en"]
+            elif pb_name in FRIENDLY_MOUSE_BUTTON_LABELS:
                 friendly = FRIENDLY_MOUSE_BUTTON_LABELS[pb_name]
                 label = friendly.get(loc.language) or friendly["en"]
             elif label_key:
