@@ -28,6 +28,18 @@ namespace {
 std::mutex g_mutex;
 std::shared_ptr<krbn::dispatcher_utility::scoped_dispatcher_manager> g_dispatcher;
 
+// Destroy dispatcher cleanly only if explicitly needed; keep alive until process exit
+// to prevent static destruction order segfaults in Python ctypes atexit.
+void ensure_initialized() {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  if (!g_dispatcher) {
+    static auto* persistent_dispatcher =
+        new std::shared_ptr<krbn::dispatcher_utility::scoped_dispatcher_manager>(
+            krbn::dispatcher_utility::initialize_dispatchers());
+    g_dispatcher = *persistent_dispatcher;
+  }
+}
+
 char* alloc_cstr(const std::string& s) {
   char* p = static_cast<char*>(std::malloc(s.size() + 1));
   if (p) {
@@ -35,13 +47,6 @@ char* alloc_cstr(const std::string& s) {
     p[s.size()] = '\0';
   }
   return p;
-}
-
-void ensure_initialized() {
-  std::lock_guard<std::mutex> lock(g_mutex);
-  if (!g_dispatcher) {
-    g_dispatcher = krbn::dispatcher_utility::initialize_dispatchers();
-  }
 }
 
 } // namespace

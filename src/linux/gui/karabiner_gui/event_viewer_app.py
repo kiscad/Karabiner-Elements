@@ -144,13 +144,27 @@ class EventViewerWindow(Adw.ApplicationWindow):
         ev_box.append(self.events_scroll)
         self.stack.add_named(ev_box, "events")
 
-        # Window-wide CAPTURE-phase legacy controller: catches ALL mouse buttons (1..16+),
-        # vertical & horizontal scroll events, and keyboard events without child widgets
-        # swallowing them.
-        legacy_ctrl = Gtk.EventControllerLegacy()
-        legacy_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        legacy_ctrl.connect("event", self._on_raw_gdk_event)
-        self.add_controller(legacy_ctrl)
+        # Dedicated controllers (CAPTURE phase on window):
+        # 1. Keyboard events
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        key_ctrl.connect("key-pressed", self._on_key_event, "key_down")
+        key_ctrl.connect("key-released", self._on_key_event, "key_up")
+        self.add_controller(key_ctrl)
+
+        # 2. Mouse buttons (button=0 listens to ALL buttons: left, right, middle, side, extra, etc.)
+        click_ctrl = Gtk.GestureClick()
+        click_ctrl.set_button(0)
+        click_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        click_ctrl.connect("pressed", self._on_mouse_pressed)
+        click_ctrl.connect("released", self._on_mouse_released)
+        self.add_controller(click_ctrl)
+
+        # 3. Scroll wheel (vertical + horizontal, smooth + discrete)
+        scroll_ctrl = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES)
+        scroll_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        scroll_ctrl.connect("scroll", self._on_mouse_scroll)
+        self.add_controller(scroll_ctrl)
 
         # State views
         self.frontmost_tv = Gtk.TextView(editable=False, monospace=True)
@@ -197,64 +211,71 @@ class EventViewerWindow(Adw.ApplicationWindow):
         if row:
             self.stack.set_visible_child_name(row.page_id)
 
-    def _on_raw_gdk_event(self, _ctrl: Gtk.EventControllerLegacy, event: Gdk.Event) -> bool:
+    def _on_key_event(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        keycode: int,
+        state: Gdk.ModifierType,
+        kind: str,
+    ) -> bool:
         if self.stack.get_visible_child_name() != "events":
             return False
-
-        etype = event.get_event_type()
+        key_name = Gdk.keyval_name(keyval) or str(keyval)
         ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+        self._append_event_line(
+            f"[{ts}] {kind:12s}  key={key_name:<22s}  keycode={keycode:<4d}  mods=0x{int(state):x}"
+        )
+        return False
 
-        if etype in (Gdk.EventType.KEY_PRESS, Gdk.EventType.KEY_RELEASE):
-            kind = "key_down" if etype == Gdk.EventType.KEY_PRESS else "key_up"
-            keyval = event.get_keyval()
-            keycode = event.get_keycode()
-            state = event.get_modifier_state()
-            key_name = Gdk.keyval_name(keyval) or str(keyval)
-            self._append_event_line(
-                f"[{ts}] {kind:12s}  key={key_name:<22s}  keycode={keycode:<4d}  mods=0x{int(state):x}"
-            )
+    def _on_mouse_pressed(self, gesture: Gtk.GestureClick, _n_press: int, x: float, y: float) -> None:
+        if self.stack.get_visible_child_name() != "events" or not self.capture_mouse_chk.get_active():
+            return
+        btn = gesture.get_current_button()
+        ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+        krbn_name = gdk_button_to_karabiner_name(btn)
+        self._append_event_line(
+            f"[{ts}] {'button_down':12s}  pointing_button={krbn_name:<26s}  gdk_btn={btn:<3d}  pos=({int(x)},{int(y)})"
+        )
+
+    def _on_mouse_released(self, gesture: Gtk.GestureClick, _n_press: int, x: float, y: float) -> None:
+        if self.stack.get_visible_child_name() != "events" or not self.capture_mouse_chk.get_active():
+            return
+        btn = gesture.get_current_button()
+        ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+        krbn_name = gdk_button_to_karabiner_name(btn)
+        self._append_event_line(
+            f"[{ts}] {'button_up':12s}  pointing_button={krbn_name:<26s}  gdk_btn={btn:<3d}  pos=({int(x)},{int(y)})"
+        )
+
+    def _on_mouse_scroll(self, _ctrl: Gtk.EventControllerScroll, dx: float, dy: float) -> bool:
+        if self.stack.get_visible_child_name() != "events" or not self.capture_scroll_chk.get_active():
             return False
-
-        if etype in (Gdk.EventType.BUTTON_PRESS, Gdk.EventType.BUTTON_RELEASE):
-            if not self.capture_mouse_chk.get_active():
-                return False
-            kind = "button_down" if etype == Gdk.EventType.BUTTON_PRESS else "button_up"
-            btn = event.get_button()
-            has_pos, x, y = event.get_position()
-            pos_str = f"({int(x)},{int(y)})" if has_pos else "(?,?)"
-            krbn_name = gdk_button_to_karabiner_name(btn)
-            self._append_event_line(
-                f"[{ts}] {kind:12s}  pointing_button={krbn_name:<26s}  gdk_btn={btn:<3d}  pos={pos_str}"
-            )
-            return False
-
-        if etype == Gdk.EventType.SCROLL:
-            if not self.capture_scroll_chk.get_active():
-                return False
-            direction = event.get_direction()
-            if direction == Gdk.ScrollDirection.SMOOTH:
-                dx, dy = event.get_deltas()
-            elif direction == Gdk.ScrollDirection.UP:
-                dx, dy = 0.0, -1.0
-            elif direction == Gdk.ScrollDirection.DOWN:
-                dx, dy = 0.0, 1.0
-            elif direction == Gdk.ScrollDirection.LEFT:
-                dx, dy = -1.0, 0.0
-            elif direction == Gdk.ScrollDirection.RIGHT:
-                dx, dy = 1.0, 0.0
-            else:
-                dx, dy = 0.0, 0.0
-            self._append_event_line(
-                f"[{ts}] {'mouse_wheel':12s}  horizontal_wheel={dx:+.2f}  vertical_wheel={dy:+.2f}"
-            )
-            return False
-
+        ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+        self._append_event_line(
+            f"[{ts}] {'mouse_wheel':12s}  horizontal_wheel={dx:+.2f}  vertical_wheel={dy:+.2f}"
+        )
         return False
 
     def _refresh_state(self) -> None:
-        self.frontmost_tv.get_buffer().set_text(json.dumps(self.bridge.frontmost_application_history(), indent=2))
-        self.variables_tv.get_buffer().set_text(json.dumps(self.bridge.manipulator_environment(), indent=2))
-        self.devices_tv.get_buffer().set_text(json.dumps(self.bridge.connected_devices(), indent=2))
+        import threading
+
+        def worker() -> None:
+            try:
+                fm = json.dumps(self.bridge.frontmost_application_history(), indent=2)
+                va = json.dumps(self.bridge.manipulator_environment(), indent=2)
+                dv = json.dumps(self.bridge.connected_devices(), indent=2)
+                GLib.idle_add(self._apply_state, fm, va, dv)
+            except Exception:
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _apply_state(self, fm: str, va: str, dv: str) -> bool:
+        self.frontmost_tv.get_buffer().set_text(fm)
+        self.variables_tv.get_buffer().set_text(va)
+        self.devices_tv.get_buffer().set_text(dv)
+        return False
 
     def _periodic_refresh(self) -> bool:
         self._refresh_state()
