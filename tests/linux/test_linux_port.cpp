@@ -1,8 +1,10 @@
 #include "dispatcher_utility.hpp"
+#include "linux/desktop/desktop_backend.hpp"
 #include "linux/hid/evdev_hid_mapping.hpp"
 #include "linux/hid/uinput_virtual_hid_device.hpp"
 #include <boost/ut.hpp>
 #include <chrono>
+#include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -12,6 +14,7 @@
 #include <unistd.h>
 
 int main() {
+  std::signal(SIGPIPE, SIG_IGN);
   using namespace boost::ut;
   using namespace boost::ut::literals;
 
@@ -182,6 +185,109 @@ int main() {
 
     std::error_code ec;
     std::filesystem::remove(tmp_file, ec);
+  };
+
+  "hyprland_backend mock socket IPC"_test = [] {
+    std::string tmp_xdg = "/tmp/krbn_test_hypr_" + std::to_string(getpid());
+    std::string sig = "test_sig";
+    std::string hypr_dir = tmp_xdg + "/hypr/" + sig;
+    std::filesystem::create_directories(hypr_dir);
+    std::string sock1 = hypr_dir + "/.socket.sock";
+    std::string sock2 = hypr_dir + "/.socket2.sock";
+
+    auto make_unix_listener = [](const std::string& path) -> int {
+      int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+      struct sockaddr_un addr {};
+      addr.sun_family = AF_UNIX;
+      std::strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
+      unlink(path.c_str());
+      bind(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr));
+      listen(fd, 8);
+      return fd;
+    };
+
+    int s1 = make_unix_listener(sock1);
+    int s2 = make_unix_listener(sock2);
+    expect(s1 >= 0);
+    expect(s2 >= 0);
+
+    std::atomic<bool> stop_mock{false};
+    std::atomic<bool> saw_focus{false};
+    std::atomic<bool> saw_cursor{false};
+
+    std::thread mock_cmd([&] {
+      while (!stop_mock.load()) {
+        struct pollfd pfd {.fd = s1, .events = POLLIN, .revents = 0};
+        if (poll(&pfd, 1, 100) <= 0) continue;
+        int cfd = accept(s1, nullptr, nullptr);
+        if (cfd < 0) continue;
+        char buf[512]{};
+        ssize_t n = read(cfd, buf, sizeof(buf) - 1);
+        std::string req(buf, n > 0 ? static_cast<size_t>(n) : 0);
+        std::string resp = "ok";
+        if (req == "j/activewindow") {
+          resp = R"json({"class":"Alacritty","title":"Omarchy","pid":)json" + std::to_string(getpid()) + R"json(,"at":[10,20],"size":[800,600]})json";
+        } else if (req == "j/devices") {
+          resp = R"json({"keyboards":[{"main":true,"active_keymap":"English (US)"}]})json";
+        } else if (req.starts_with("dispatch focuswindow")) {
+          saw_focus.store(true);
+        } else if (req.starts_with("dispatch movecursor")) {
+          saw_cursor.store(true);
+        }
+        static_cast<void>(send(cfd, resp.data(), resp.size(), MSG_NOSIGNAL));
+        close(cfd);
+      }
+    });
+
+    std::thread mock_ev([&] {
+      struct pollfd pfd {.fd = s2, .events = POLLIN, .revents = 0};
+      if (poll(&pfd, 1, 2000) > 0) {
+        int cfd = accept(s2, nullptr, nullptr);
+        if (cfd >= 0) {
+          std::string ev = "activelayout>>at-translated-set-2-keyboard,English (Dvorak)\n";
+          static_cast<void>(send(cfd, ev.data(), ev.size(), MSG_NOSIGNAL));
+          while (!stop_mock.load()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+          }
+          close(cfd);
+        }
+      }
+    });
+
+    // Save/set Hyprland env vars
+    const char* old_xdg = std::getenv("XDG_RUNTIME_DIR");
+    const char* old_sig = std::getenv("HYPRLAND_INSTANCE_SIGNATURE");
+    std::string saved_xdg = old_xdg ? old_xdg : "";
+    std::string saved_sig = old_sig ? old_sig : "";
+    setenv("XDG_RUNTIME_DIR", tmp_xdg.c_str(), 1);
+    setenv("HYPRLAND_INSTANCE_SIGNATURE", sig.c_str(), 1);
+
+    {
+      auto backend = krbn::linux_desktop::create_desktop_backend();
+      expect(backend->name() == std::string("hyprland"));
+
+      auto win = backend->get_active_window();
+      expect(win.has_value());
+      expect(win->wm_class == std::string("Alacritty"));
+      expect(win->title == std::string("Omarchy"));
+      expect(win->pid == getpid());
+
+      expect(backend->activate_window_by_pid(1234));
+      expect(backend->move_cursor(100, 200));
+      expect(saw_focus.load());
+      expect(saw_cursor.load());
+    }
+
+    stop_mock.store(true);
+    mock_cmd.join();
+    mock_ev.join();
+    close(s1);
+    close(s2);
+
+    if (old_xdg) setenv("XDG_RUNTIME_DIR", saved_xdg.c_str(), 1); else unsetenv("XDG_RUNTIME_DIR");
+    if (old_sig) setenv("HYPRLAND_INSTANCE_SIGNATURE", saved_sig.c_str(), 1); else unsetenv("HYPRLAND_INSTANCE_SIGNATURE");
+    std::error_code ec;
+    std::filesystem::remove_all(tmp_xdg, ec);
   };
 
   return 0;
