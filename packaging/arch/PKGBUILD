@@ -1,0 +1,107 @@
+# Maintainer: Karabiner-Elements Linux Port Contributors
+# Arch Linux / Omarchy (Hyprland) package for Karabiner-Elements
+
+pkgname=karabiner-elements
+pkgver=17.0.3
+pkgrel=1
+pkgdesc="A powerful and stable keyboard & mouse customizer for Linux (Ubuntu / Omarchy / Arch)"
+arch=('x86_64' 'aarch64')
+url="https://karabiner-elements.pqrs.org/"
+license=('custom:PublicDomain')
+depends=(
+  'glibc'
+  'gcc-libs'
+  'libevdev'
+  'systemd-libs'
+  'python'
+  'python-gobject'
+  'gtk4'
+  'libadwaita'
+  'libnotify'
+)
+makedepends=(
+  'cmake'
+  'ninja'
+  'pkgconf'
+  'gcc'
+)
+optdepends=(
+  'python-yaml: YAML editing support in Complex Modifications editor'
+  'hyprland: Omarchy / Hyprland active window, cursor & XKB layout integration'
+  'fcitx5: Fcitx5 input source integration'
+  'ibus: IBus input source integration'
+  'xdotool: X11 window focus & cursor positioning fallback'
+  'xorg-xprop: X11 active window detection fallback'
+)
+install=karabiner-elements.install
+options=('!debug')
+
+# Local source tree override when building via packaging/arch/build-arch-pkg.sh
+_src_dir="${KARABINER_SRC_DIR:-$startdir/../..}"
+
+build() {
+  cmake -S "${_src_dir}" -B "${srcdir}/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DKARABINER_BUILD_TESTS=ON
+  cmake --build "${srcdir}/build" -j"$(nproc)"
+}
+
+check() {
+  ctest --test-dir "${srcdir}/build" --output-on-failure
+}
+
+package() {
+  DESTDIR="${pkgdir}" cmake --install "${srcdir}/build"
+
+  # Launcher scripts
+  install -Dm755 "${_src_dir}/packaging/common/bin/karabiner-settings" \
+    "${pkgdir}/usr/bin/karabiner-settings"
+  install -Dm755 "${_src_dir}/packaging/common/bin/karabiner-event-viewer" \
+    "${pkgdir}/usr/bin/karabiner-event-viewer"
+  install -Dm755 "${_src_dir}/packaging/common/bin/karabiner-tray" \
+    "${pkgdir}/usr/bin/karabiner-tray"
+
+  # Systemd system & user units
+  install -Dm644 "${_src_dir}/packaging/common/systemd/karabiner-core-service.service" \
+    "${pkgdir}/usr/lib/systemd/system/karabiner-core-service.service"
+  for unit in \
+    karabiner-console-user-server.service \
+    karabiner-core-service-agent.service \
+    karabiner-multitouch-extension.service \
+    karabiner-tray.service; do
+    install -Dm644 "${_src_dir}/packaging/common/systemd/${unit}" \
+      "${pkgdir}/usr/lib/systemd/user/${unit}"
+  done
+
+  # udev rules & uinput kernel module autoload
+  install -Dm644 "${_src_dir}/packaging/common/udev/99-karabiner-elements.rules" \
+    "${pkgdir}/usr/lib/udev/rules.d/99-karabiner-elements.rules"
+  install -Dm644 "${_src_dir}/packaging/common/modules-load/karabiner-uinput.conf" \
+    "${pkgdir}/usr/lib/modules-load.d/karabiner-uinput.conf"
+
+  # Desktop entries & icons
+  install -Dm644 "${_src_dir}/packaging/common/desktop/karabiner-settings.desktop" \
+    "${pkgdir}/usr/share/applications/karabiner-settings.desktop"
+  install -Dm644 "${_src_dir}/packaging/common/desktop/karabiner-event-viewer.desktop" \
+    "${pkgdir}/usr/share/applications/karabiner-event-viewer.desktop"
+  install -Dm644 "${_src_dir}/packaging/common/icons/karabiner-elements.svg" \
+    "${pkgdir}/usr/share/icons/hicolor/scalable/apps/karabiner-elements.svg"
+  install -Dm644 "${_src_dir}/packaging/common/icons/karabiner-event-viewer.svg" \
+    "${pkgdir}/usr/share/icons/hicolor/scalable/apps/karabiner-event-viewer.svg"
+  install -Dm644 "${_src_dir}/packaging/common/icons/karabiner-elements-symbolic.svg" \
+    "${pkgdir}/usr/share/icons/hicolor/scalable/status/karabiner-elements-symbolic.svg"
+  install -Dm644 "${_src_dir}/packaging/common/icons/karabiner-elements-symbolic.svg" \
+    "${pkgdir}/usr/share/karabiner-elements/icons/karabiner-elements-symbolic.svg"
+  install -Dm644 "${_src_dir}/packaging/common/icons/karabiner-elements.svg" \
+    "${pkgdir}/usr/share/karabiner-elements/icons/karabiner-elements.svg"
+
+  # Omarchy / Hyprland optional config snippet
+  install -Dm644 "${_src_dir}/packaging/arch/hyprland-karabiner.conf" \
+    "${pkgdir}/usr/share/karabiner-elements/hyprland-karabiner.conf"
+
+  # License
+  install -Dm644 "${_src_dir}/LICENSE.md" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE.md"
+}

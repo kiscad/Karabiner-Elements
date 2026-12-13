@@ -1,0 +1,56 @@
+post_install() {
+  modprobe uinput 2>/dev/null || true
+  udevadm control --reload-rules 2>/dev/null || true
+  udevadm trigger 2>/dev/null || true
+
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload 2>/dev/null || true
+    systemctl enable --now karabiner-core-service.service 2>/dev/null || true
+    systemctl --global enable karabiner-console-user-server.service 2>/dev/null || true
+    systemctl --global enable karabiner-core-service-agent.service 2>/dev/null || true
+    systemctl --global enable karabiner-tray.service 2>/dev/null || true
+  fi
+
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database /usr/share/applications 2>/dev/null || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t /usr/share/icons/hicolor 2>/dev/null || true
+  fi
+
+  cat <<'EOF'
+==> Karabiner-Elements installed!
+==> For your current user session (without relogin), run:
+    systemctl --user daemon-reload
+    systemctl --user enable --now karabiner-console-user-server.service karabiner-core-service-agent.service karabiner-tray.service
+==> On Omarchy / Hyprland, you can optionally source floating window rules in ~/.config/hypr/hyprland.conf:
+    source = /usr/share/karabiner-elements/hyprland-karabiner.conf
+EOF
+}
+
+post_upgrade() {
+  post_install
+}
+
+pre_remove() {
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl stop karabiner-core-service.service 2>/dev/null || true
+    systemctl disable karabiner-core-service.service 2>/dev/null || true
+    systemctl --global disable karabiner-console-user-server.service 2>/dev/null || true
+    systemctl --global disable karabiner-core-service-agent.service 2>/dev/null || true
+    systemctl --global disable karabiner-multitouch-extension.service 2>/dev/null || true
+    systemctl --global disable karabiner-tray.service 2>/dev/null || true
+  fi
+}
+
+post_remove() {
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload 2>/dev/null || true
+  fi
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database /usr/share/applications 2>/dev/null || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t /usr/share/icons/hicolor 2>/dev/null || true
+  fi
+}
