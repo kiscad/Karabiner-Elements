@@ -16,6 +16,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from karabiner_gui.bridge import KarabinerBridge, Localization, load_simple_modifications_catalog
 from karabiner_gui.key_picker import KeyCatalog, KeyPickerButton
+from karabiner_gui.rule_editor import RunningAppInfo, RunningAppPickerButton, format_rule, parse_rule, yaml as _yaml_mod
 
 
 class SettingsWindow(Adw.ApplicationWindow):
@@ -28,6 +29,8 @@ class SettingsWindow(Adw.ApplicationWindow):
         self.loc = Localization(ui_lang)
         self.catalog = load_simple_modifications_catalog()
         self.key_catalog = KeyCatalog(self.catalog, self.loc)
+        self.rule_format = "toml"
+        self.editing_rule_index: int | None = None
 
         self.set_title(f"Karabiner-Elements {self.bridge.version()}")
         self.set_default_size(1100, 680)
@@ -265,6 +268,95 @@ class SettingsWindow(Adw.ApplicationWindow):
         cm = profile.setdefault("complex_modifications", {})
         rules: list[dict[str, Any]] = cm.setdefault("rules", [])
 
+        default_sample_rule: dict[str, Any] = {
+            "description": "Change caps_lock to escape if pressed alone, left_control if held",
+            "manipulators": [
+                {
+                    "type": "basic",
+                    "from": {"key_code": "caps_lock", "modifiers": {"optional": ["any"]}},
+                    "to": [{"key_code": "left_control"}],
+                    "to_if_alone": [{"key_code": "escape"}],
+                }
+            ],
+        }
+
+        editor_title = (
+            f"Edit Rule #{self.editing_rule_index + 1}"
+            if self.editing_rule_index is not None and 0 <= self.editing_rule_index < len(rules)
+            else "Add / Edit Rule"
+        )
+        editor_group = Adw.PreferencesGroup(
+            title=editor_title,
+            description="Edit rules in readable TOML (default), YAML, or JSON. Stored automatically as standard karabiner.json.",
+        )
+
+        # Format selector & Running App Picker toolbar
+        toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, margin_bottom=6)
+        toolbar.append(Gtk.Label(label="Format:"))
+        formats = ["toml", "yaml", "json"] if _yaml_mod is not None else ["toml", "json"]
+        if self.rule_format not in formats:
+            self.rule_format = "toml"
+        fmt_dropdown = Gtk.DropDown.new_from_strings([f.upper() for f in formats])
+        fmt_dropdown.set_selected(formats.index(self.rule_format))
+        toolbar.append(fmt_dropdown)
+
+        tv = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        tv.set_size_request(-1, 240)
+        initial_rule = (
+            rules[self.editing_rule_index]
+            if self.editing_rule_index is not None and 0 <= self.editing_rule_index < len(rules)
+            else default_sample_rule
+        )
+        tv.get_buffer().set_text(format_rule(initial_rule, self.rule_format))
+
+        def on_fmt_changed(dd: Gtk.DropDown, _pspec: Any) -> None:
+            new_fmt = formats[dd.get_selected()]
+            if new_fmt == self.rule_format:
+                return
+            buf = tv.get_buffer()
+            raw = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True)
+            try:
+                parsed = parse_rule(raw, self.rule_format)
+                self.rule_format = new_fmt
+                buf.set_text(format_rule(parsed, self.rule_format))
+            except Exception as e:
+                self.toast_overlay.add_toast(Adw.Toast.new(f"Cannot convert format (syntax error): {e}"))
+                dd.set_selected(formats.index(self.rule_format))
+
+        fmt_dropdown.connect("notify::selected", on_fmt_changed)
+
+        # Running App Picker: inserts frontmost_application_if condition into the current rule
+        def on_app_picked(app: RunningAppInfo) -> None:
+            buf = tv.get_buffer()
+            raw = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True)
+            try:
+                rule_obj = parse_rule(raw, self.rule_format)
+                manips = rule_obj.setdefault("manipulators", [])
+                if not manips:
+                    manips.append({"type": "basic", "from": {"key_code": "a"}, "to": [{"key_code": "b"}]})
+                cond: dict[str, Any] = {
+                    "type": "frontmost_application_if",
+                    "description": f"Only active in {app.display_name}",
+                }
+                if app.bundle_identifier:
+                    cond["bundle_identifiers"] = [f"^{app.bundle_identifier}$"]
+                if app.file_path:
+                    cond["file_paths"] = [f"^{app.file_path}$"]
+                manips[0].setdefault("conditions", []).append(cond)
+                buf.set_text(format_rule(rule_obj, self.rule_format))
+                self.toast_overlay.add_toast(
+                    Adw.Toast.new(f"Inserted condition for {app.display_name} ({app.bundle_identifier or app.file_path})")
+                )
+            except Exception as e:
+                self.toast_overlay.add_toast(Adw.Toast.new(f"Rule parse error before inserting app: {e}"))
+
+        app_picker = RunningAppPickerButton(
+            get_frontmost_history=self.bridge.frontmost_application_history,
+            on_selected=on_app_picked,
+            label="Pick Running App (for Condition)...",
+        )
+        toolbar.append(app_picker)
+
         for idx, rule in enumerate(rules):
             desc = rule.get("description", f"Rule #{idx + 1}")
             row = Adw.ActionRow(title=desc, subtitle=f"{len(rule.get('manipulators', []))} manipulator(s)")
@@ -277,59 +369,76 @@ class SettingsWindow(Adw.ApplicationWindow):
             sw.connect("notify::active", on_toggle)
             row.add_suffix(sw)
 
-            del_btn = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER)
+            edit_btn = Gtk.Button(icon_name="document-edit-symbolic", tooltip_text="Edit", valign=Gtk.Align.CENTER)
+
+            def on_edit(_b: Gtk.Button, i: int = idx) -> None:
+                self.editing_rule_index = i
+                self._rebuild_pages()
+                self.stack.set_visible_child_name("complex")
+
+            edit_btn.connect("clicked", on_edit)
+            row.add_suffix(edit_btn)
+
+            del_btn = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Delete", valign=Gtk.Align.CENTER)
             del_btn.connect("clicked", lambda _b, i=idx: self._delete_complex_rule(i))
             row.add_suffix(del_btn)
             group.add(row)
 
-        # Quick JSON rule editor
-        editor_group = Adw.PreferencesGroup(title="Add Rule (JSON)")
-        tv = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
-        tv.set_size_request(-1, 180)
-        tv.get_buffer().set_text(
-            json.dumps(
-                {
-                    "description": "Change caps_lock to escape if pressed alone, left_control if held",
-                    "manipulators": [
-                        {
-                            "type": "basic",
-                            "from": {"key_code": "caps_lock", "modifiers": {"optional": ["any"]}},
-                            "to": [{"key_code": "left_control"}],
-                            "to_if_alone": [{"key_code": "escape"}],
-                        }
-                    ],
-                },
-                indent=2,
-            )
-        )
+        editor_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        editor_box.append(toolbar)
         frame = Gtk.Frame()
         frame.set_child(tv)
-        editor_group.add(frame)
+        editor_box.append(frame)
 
-        add_rule_btn = Gtk.Button(label="Add Rule", margin_top=8)
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, margin_top=6)
+        save_label = "Save Changes" if self.editing_rule_index is not None else "Add Rule"
+        add_rule_btn = Gtk.Button(label=save_label)
         add_rule_btn.add_css_class("suggested-action")
 
-        def on_add_rule(_btn: Gtk.Button) -> None:
+        def on_save_rule(_btn: Gtk.Button) -> None:
             buf = tv.get_buffer()
             text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True)
             try:
-                rule_obj = json.loads(text)
-                rules.append(rule_obj)
-                self._save("Added complex modification rule")
+                rule_obj = parse_rule(text, self.rule_format)
+                if self.editing_rule_index is not None and 0 <= self.editing_rule_index < len(rules):
+                    rules[self.editing_rule_index] = rule_obj
+                    self.editing_rule_index = None
+                    self._save("Updated complex modification rule")
+                else:
+                    rules.append(rule_obj)
+                    self._save("Added complex modification rule")
                 self._rebuild_pages()
                 self.stack.set_visible_child_name("complex")
             except Exception as e:
-                self.toast_overlay.add_toast(Adw.Toast.new(f"Invalid JSON: {e}"))
+                self.toast_overlay.add_toast(Adw.Toast.new(f"Invalid {self.rule_format.upper()}: {e}"))
 
-        add_rule_btn.connect("clicked", on_add_rule)
+        add_rule_btn.connect("clicked", on_save_rule)
+        btn_row.append(add_rule_btn)
+
+        if self.editing_rule_index is not None:
+            cancel_btn = Gtk.Button(label="Cancel Edit")
+
+            def on_cancel(_b: Gtk.Button) -> None:
+                self.editing_rule_index = None
+                self._rebuild_pages()
+                self.stack.set_visible_child_name("complex")
+
+            cancel_btn.connect("clicked", on_cancel)
+            btn_row.append(cancel_btn)
+
+        editor_box.append(btn_row)
+        editor_group.add(editor_box)
         box.append(editor_group)
-        box.append(add_rule_btn)
         return self._wrap_scroll(box)
 
     def _delete_complex_rule(self, idx: int) -> None:
         rules = self._selected_profile().setdefault("complex_modifications", {}).setdefault("rules", [])
         if 0 <= idx < len(rules):
             rules.pop(idx)
+            if self.editing_rule_index == idx:
+                self.editing_rule_index = None
+            elif self.editing_rule_index is not None and self.editing_rule_index > idx:
+                self.editing_rule_index -= 1
             self._save("Removed rule")
             self._rebuild_pages()
             self.stack.set_visible_child_name("complex")

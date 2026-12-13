@@ -9,6 +9,9 @@ const DBUS_IFACE = `
     <method name="GetActiveWindow">
       <arg type="s" direction="out" name="json"/>
     </method>
+    <method name="ListWindows">
+      <arg type="s" direction="out" name="json"/>
+    </method>
     <method name="ActivateWindow">
       <arg type="i" direction="in" name="pid"/>
       <arg type="b" direction="out" name="ok"/>
@@ -68,6 +71,23 @@ export default class KarabinerHelperExtension extends Extension {
             width: rect.width,
             height: rect.height,
         });
+    }
+
+    ListWindows() {
+        const result = [];
+        for (const actor of global.get_window_actors()) {
+            const win = actor.meta_window;
+            if (!win || win.is_skip_taskbar()) {
+                continue;
+            }
+            result.push({
+                wm_class: win.get_wm_class() || '',
+                wm_class_instance: win.get_wm_class_instance() || '',
+                title: win.get_title() || '',
+                pid: win.get_pid() || 0,
+            });
+        }
+        return JSON.stringify(result);
     }
 
     ActivateWindow(pid) {
