@@ -22,6 +22,7 @@
 #include <nlohmann/json.hpp>
 #include <pqrs/thread_wait.hpp>
 #include <string>
+#include <chrono>
 
 namespace {
 
@@ -94,8 +95,26 @@ char* krbn_bridge_save_configuration_json(const char* json_str) {
     // Validate through core_configuration before saving
     auto tmp_path = path.string() + ".tmp";
     {
-      std::ofstream ofs(tmp_path);
+      std::ofstream ofs(tmp_path, std::ios::trunc);
+      if (!ofs) {
+        throw std::runtime_error("cannot open temporary configuration file");
+      }
       ofs << krbn::json_utility::dump(parsed) << "\n";
+      if (!ofs) {
+        throw std::runtime_error("cannot write temporary configuration file");
+      }
+    }
+    // The configuration can contain user-specific remapping rules. Keep the
+    // same private mode used by core_configuration when the file is replaced.
+    std::error_code permission_error;
+    std::filesystem::permissions(tmp_path,
+                                 krbn::filesystem_utility::permissions_0600,
+                                 std::filesystem::perm_options::replace,
+                                 permission_error);
+    if (permission_error) {
+      std::error_code remove_error;
+      std::filesystem::remove(tmp_path, remove_error);
+      throw std::system_error(permission_error, "cannot set configuration permissions");
     }
     krbn::core_configuration::core_configuration validated(
         tmp_path,
@@ -109,7 +128,13 @@ char* krbn_bridge_save_configuration_json(const char* json_str) {
       return alloc_cstr(err.dump());
     }
 
-    std::filesystem::rename(tmp_path, path);
+    std::error_code rename_error;
+    std::filesystem::rename(tmp_path, path, rename_error);
+    if (rename_error) {
+      std::error_code remove_error;
+      std::filesystem::remove(tmp_path, remove_error);
+      throw std::system_error(rename_error, "cannot replace configuration file");
+    }
     nlohmann::json ok{{"ok", true}};
     return alloc_cstr(ok.dump());
   } catch (const std::exception& e) {
@@ -146,7 +171,7 @@ char* krbn_bridge_get_connected_devices_json(void) {
     });
 
     client.async_start();
-    wait->wait_notice();
+    wait->wait_notice_for(std::chrono::seconds(3));
     client.unregister_callbacks_and_detach();
     return alloc_cstr(result.dump());
   } catch (...) {
@@ -171,7 +196,7 @@ char* krbn_bridge_get_manipulator_environment_json(void) {
     });
 
     client.async_start();
-    wait->wait_notice();
+    wait->wait_notice_for(std::chrono::seconds(3));
     client.unregister_callbacks_and_detach();
     return alloc_cstr(result.dump());
   } catch (...) {
@@ -196,7 +221,7 @@ char* krbn_bridge_get_frontmost_application_history_json(void) {
     });
 
     client.async_start();
-    wait->wait_notice();
+    wait->wait_notice_for(std::chrono::seconds(3));
     client.unregister_callbacks_and_detach();
     return alloc_cstr(result.dump());
   } catch (...) {
@@ -225,7 +250,7 @@ void krbn_bridge_clear_user_variables(void) {
       wait->notify();
     });
     client.async_start();
-    wait->wait_notice();
+    wait->wait_notice_for(std::chrono::seconds(3));
     client.unregister_callbacks_and_detach();
   } catch (...) {}
 }

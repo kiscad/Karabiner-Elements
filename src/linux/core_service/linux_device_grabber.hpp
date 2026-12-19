@@ -155,6 +155,19 @@ public:
 
       udev_monitor_->device_terminated.connect([this](device_id id) {
         if (auto it = entries_.find(id); it != entries_.end()) {
+          // Stop delayed manipulators and flush every output associated with
+          // the disappearing device before destroying its reader. This keeps
+          // lazy modifiers, held mouse buttons, and device conditions from
+          // leaking into the next physical connection.
+          auto event = manipulator_managers_connector_.prepare_device_ungrabbed(id);
+          merged_input_event_queue_->emplace_back_entry(event_queue::entry::parameters{
+              .device_id = id,
+              .event_time_stamp = event_queue::event_time_stamp(pqrs::osx::chrono::mach_absolute_time_point()),
+              .event = event,
+              .event_type = event_type::single,
+              .state = event_queue::state::virtual_event,
+          });
+          manipulate(pqrs::osx::chrono::mach_absolute_time_point());
           it->second->async_stop();
           entries_.erase(it);
         }

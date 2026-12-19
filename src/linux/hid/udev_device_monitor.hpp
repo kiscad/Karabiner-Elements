@@ -22,6 +22,7 @@
 #include <thread>
 #include <unistd.h>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace krbn::linux_hid {
 
@@ -267,27 +268,6 @@ private:
       return;
     }
 
-    // Initial enumeration
-    if (struct udev_enumerate* en = udev_enumerate_new(udev)) {
-      udev_enumerate_add_match_subsystem(en, "input");
-      udev_enumerate_scan_devices(en);
-
-      struct udev_list_entry* entry = nullptr;
-      udev_list_entry_foreach(entry, udev_enumerate_get_list_entry(en)) {
-        const char* path = udev_list_entry_get_name(entry);
-        if (struct udev_device* dev = udev_device_new_from_syspath(udev, path)) {
-          if (auto info = inspect_device(udev, dev)) {
-            syspath_to_id_[info->syspath] = info->id;
-            enqueue_to_dispatcher([this, info = *info] {
-              device_matched(info);
-            });
-          }
-          udev_device_unref(dev);
-        }
-      }
-      udev_enumerate_unref(en);
-    }
-
     // Hotplug monitor
     struct udev_monitor* mon = udev_monitor_new_from_netlink(udev, "udev");
     if (!mon) {
@@ -295,8 +275,17 @@ private:
       return;
     }
     udev_monitor_filter_add_match_subsystem_devtype(mon, "input", nullptr);
-    udev_monitor_enable_receiving(mon);
+    if (udev_monitor_enable_receiving(mon) < 0) {
+      udev_monitor_unref(mon);
+      udev_unref(udev);
+      return;
+    }
     int mon_fd = udev_monitor_get_fd(mon);
+
+    // Install the netlink monitor before the first enumeration. This closes the
+    // startup race where a device can be added or removed between enumeration
+    // and monitor creation.
+    reconcile_devices(udev);
 
     while (running_.load()) {
       struct pollfd fds[2];
@@ -310,17 +299,41 @@ private:
         break;
       }
 
+      // udev netlink is a best-effort notification channel. A short periodic
+      // reconciliation repairs dropped add/remove events and handles event
+      // nodes that are recreated during a receiver reconnect.
+      if (ret == 0) {
+        reconcile_devices(udev);
+      }
+
       if (ret > 0 && (fds[0].revents & POLLIN)) {
-        if (struct udev_device* dev = udev_monitor_receive_device(mon)) {
+        // Drain all queued notifications before polling again. Reconnects can
+        // generate several input nodes in one burst.
+        while (struct udev_device* dev = udev_monitor_receive_device(mon)) {
           const char* action = udev_device_get_action(dev);
           const char* syspath = udev_device_get_syspath(dev);
           if (action && syspath) {
             std::string act(action);
             std::string sp(syspath);
             if (act == "add") {
+              const char* node = udev_device_get_devnode(dev);
+              auto existing_id = syspath_to_id_.find(sp);
+              auto existing_node = syspath_to_devnode_.find(sp);
+              if (existing_id != syspath_to_id_.end() &&
+                  (existing_node == syspath_to_devnode_.end() || !node || existing_node->second != node)) {
+                auto old_id = existing_id->second;
+                syspath_to_id_.erase(existing_id);
+                if (existing_node != syspath_to_devnode_.end()) {
+                  syspath_to_devnode_.erase(existing_node);
+                }
+                enqueue_to_dispatcher([this, old_id] {
+                  device_terminated(old_id);
+                });
+              }
               if (!syspath_to_id_.contains(sp)) {
                 if (auto info = inspect_device(udev, dev)) {
                   syspath_to_id_[sp] = info->id;
+                  syspath_to_devnode_[sp] = info->devnode;
                   enqueue_to_dispatcher([this, info = *info] {
                     device_matched(info);
                   });
@@ -330,6 +343,7 @@ private:
               if (auto it = syspath_to_id_.find(sp); it != syspath_to_id_.end()) {
                 auto id = it->second;
                 syspath_to_id_.erase(it);
+                syspath_to_devnode_.erase(sp);
                 enqueue_to_dispatcher([this, id] {
                   device_terminated(id);
                 });
@@ -345,11 +359,95 @@ private:
     udev_unref(udev);
   }
 
+  // Reconcile the set of recognized event nodes with udev's current state.
+  // Notifications may be lost when a receiver removes several child input
+  // interfaces at once, so correctness cannot depend on the netlink stream
+  // alone.
+  void reconcile_devices(struct udev* udev) {
+    std::unordered_set<std::string> seen;
+    bool enumeration_succeeded = false;
+
+    if (struct udev_enumerate* en = udev_enumerate_new(udev)) {
+      udev_enumerate_add_match_subsystem(en, "input");
+      if (udev_enumerate_scan_devices(en) >= 0) {
+        enumeration_succeeded = true;
+        struct udev_list_entry* entry = nullptr;
+        udev_list_entry_foreach(entry, udev_enumerate_get_list_entry(en)) {
+          const char* path = udev_list_entry_get_name(entry);
+          if (!path) {
+            continue;
+          }
+          if (struct udev_device* dev = udev_device_new_from_syspath(udev, path)) {
+            const char* syspath = udev_device_get_syspath(dev);
+            if (syspath) {
+              std::string sp(syspath);
+              if (auto it = syspath_to_id_.find(sp); it != syspath_to_id_.end()) {
+                const char* current_node = udev_device_get_devnode(dev);
+                auto tracked_node = syspath_to_devnode_.find(sp);
+                const bool node_changed = !current_node ||
+                                          tracked_node == syspath_to_devnode_.end() ||
+                                          tracked_node->second != current_node;
+                if (node_changed) {
+                  auto old_id = it->second;
+                  syspath_to_id_.erase(it);
+                  syspath_to_devnode_.erase(sp);
+                  enqueue_to_dispatcher([this, old_id] {
+                    device_terminated(old_id);
+                  });
+                  if (auto info = inspect_device(udev, dev)) {
+                    seen.insert(info->syspath);
+                    syspath_to_id_[info->syspath] = info->id;
+                    syspath_to_devnode_[info->syspath] = info->devnode;
+                    enqueue_to_dispatcher([this, info = *info] {
+                      device_matched(info);
+                    });
+                  }
+                } else {
+                  seen.insert(sp);
+                }
+              } else if (auto info = inspect_device(udev, dev)) {
+                seen.insert(info->syspath);
+                syspath_to_id_[info->syspath] = info->id;
+                syspath_to_devnode_[info->syspath] = info->devnode;
+                enqueue_to_dispatcher([this, info = *info] {
+                  device_matched(info);
+                });
+              }
+            }
+            udev_device_unref(dev);
+          }
+        }
+      }
+      udev_enumerate_unref(en);
+    }
+
+    // An enumeration failure is an observation failure, not evidence that all
+    // current devices disappeared. Keep the existing entries and retry later.
+    if (!enumeration_succeeded) {
+      return;
+    }
+
+    for (auto it = syspath_to_id_.begin(); it != syspath_to_id_.end();) {
+      if (seen.contains(it->first)) {
+        ++it;
+        continue;
+      }
+
+      auto id = it->second;
+      syspath_to_devnode_.erase(it->first);
+      it = syspath_to_id_.erase(it);
+      enqueue_to_dispatcher([this, id] {
+        device_terminated(id);
+      });
+    }
+  }
+
   std::atomic<bool> running_{false};
   std::atomic<uint64_t> next_device_id_{0};
   int wakeup_fd_{-1};
   std::thread worker_;
   std::unordered_map<std::string, device_id> syspath_to_id_;
+  std::unordered_map<std::string, std::string> syspath_to_devnode_;
   std::unordered_map<std::string, std::vector<logitech_hidpp_device_name_resolver::paired_device_info>> logitech_receiver_cache_;
 };
 

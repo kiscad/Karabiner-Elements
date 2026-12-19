@@ -88,6 +88,19 @@ public:
 //
 class input_source_helper final {
 public:
+  static std::string shell_quote(const std::string& value) {
+    std::string result("'");
+    for (char c : value) {
+      if (c == '\'') {
+        result += "'\\''";
+      } else {
+        result += c;
+      }
+    }
+    result += "'";
+    return result;
+  }
+
   static pqrs::osx::input_source::properties query() {
     pqrs::osx::input_source::properties props;
 
@@ -162,11 +175,11 @@ public:
     if (!clean.empty() && clean.back() == '$') clean.pop_back();
 
     // Try Fcitx5
-    if (system(("fcitx5-remote -s '" + clean + "' >/dev/null 2>&1").c_str()) == 0) {
+    if (system(("fcitx5-remote -s " + shell_quote(clean) + " >/dev/null 2>&1").c_str()) == 0) {
       return true;
     }
     // Try IBus
-    if (system(("ibus engine '" + clean + "' >/dev/null 2>&1").c_str()) == 0) {
+    if (system(("ibus engine " + shell_quote(clean) + " >/dev/null 2>&1").c_str()) == 0) {
       return true;
     }
     return false;

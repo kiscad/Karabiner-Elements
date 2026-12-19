@@ -29,7 +29,8 @@
 
 namespace krbn::linux_hid {
 
-class evdev_device_entry final : public pqrs::dispatcher::extra::dispatcher_client {
+class evdev_device_entry final : public pqrs::dispatcher::extra::dispatcher_client,
+                                 public std::enable_shared_from_this<evdev_device_entry> {
   pqrs::dispatcher::extra::dispatcher_client_constructor_exception_guard dispatcher_client_constructor_guard_{*this};
 
 public:
@@ -182,46 +183,54 @@ private:
   }
 
   void reader_loop(bool want_seize) {
-    int fd = open(info_.devnode.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) {
-      fd = open(info_.devnode.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    }
-    if (fd < 0) {
-      logger::get_logger()->warn("Cannot open {0}: errno={1}", info_.devnode, errno);
-      running_.store(false);
-      return;
-    }
-
-    struct libevdev* evdev = nullptr;
-    if (libevdev_new_from_fd(fd, &evdev) != 0) {
-      close(fd);
-      running_.store(false);
-      return;
-    }
-
-    bool grabbed = false;
-    if (want_seize) {
-      wait_until_keys_released(fd);
-      if (libevdev_grab(evdev, LIBEVDEV_GRAB) == 0) {
-        grabbed = true;
-        logger::get_logger()->info("Grabbed device: {0} ({1})",
-                                   type_safe::get(info_.properties->get_product()),
-                                   info_.devnode);
-      } else {
-        logger::get_logger()->warn("Failed to grab {0}: errno={1}", info_.devnode, errno);
-      }
-    }
-
-    fd_.store(fd);
-    seized_.store(grabbed);
-
-    std::vector<pqrs::osx::iokit_hid_value> frame_values;
-    int32_t hat0x = 0;
-    int32_t hat0y = 0;
-    int32_t hi_res_vwheel_accum = 0;
-    int32_t hi_res_hwheel_accum = 0;
-
+    // Keep the reader alive across a transient evdev HUP/ERR. A receiver can
+    // recreate its event nodes without producing a complete udev remove/add
+    // sequence, so retrying the same devnode is necessary for recovery.
     while (running_.load()) {
+      int fd = open(info_.devnode.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+      if (fd < 0) {
+        fd = open(info_.devnode.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+      }
+      if (fd < 0) {
+        if (!wait_for_retry()) {
+          break;
+        }
+        continue;
+      }
+
+      struct libevdev* evdev = nullptr;
+      if (libevdev_new_from_fd(fd, &evdev) != 0) {
+        close(fd);
+        if (!wait_for_retry()) {
+          break;
+        }
+        continue;
+      }
+
+      bool grabbed = false;
+      if (want_seize) {
+        wait_until_keys_released(fd);
+        if (libevdev_grab(evdev, LIBEVDEV_GRAB) == 0) {
+          grabbed = true;
+          logger::get_logger()->info("Grabbed device: {0} ({1})",
+                                     type_safe::get(info_.properties->get_product()),
+                                     info_.devnode);
+        } else {
+          logger::get_logger()->warn("Failed to grab {0}: errno={1}", info_.devnode, errno);
+        }
+      }
+
+      fd_.store(fd);
+      seized_.store(grabbed);
+      const auto reader_generation = reader_generation_.fetch_add(1) + 1;
+
+      std::vector<pqrs::osx::iokit_hid_value> frame_values;
+      int32_t hat0x = 0;
+      int32_t hat0y = 0;
+      int32_t hi_res_vwheel_accum = 0;
+      int32_t hi_res_hwheel_accum = 0;
+
+      while (running_.load()) {
       struct pollfd fds[2];
       fds[0].fd = fd;
       fds[0].events = POLLIN;
@@ -233,11 +242,11 @@ private:
         break;
       }
 
-      if (ret > 0 && (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL))) {
-        break;
-      }
+        if (ret > 0 && (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL))) {
+          break;
+        }
 
-      if (ret > 0 && (fds[0].revents & POLLIN)) {
+        if (ret > 0 && (fds[0].revents & POLLIN)) {
         struct input_event ev {};
         int rc = 0;
         while ((rc = libevdev_next_event(evdev, LIBEVDEV_READ_FLAG_NORMAL, &ev)) == LIBEVDEV_READ_STATUS_SUCCESS ||
@@ -325,25 +334,81 @@ private:
               auto values_copy = std::make_shared<std::vector<pqrs::osx::iokit_hid_value>>(std::move(frame_values));
               frame_values.clear();
               bool currently_seized = grabbed;
-              enqueue_to_dispatcher([this, values_copy, currently_seized] {
-                dispatch_hid_values(*values_copy, currently_seized);
+              auto self = shared_from_this();
+              enqueue_to_dispatcher([self, values_copy, currently_seized, reader_generation] {
+                self->dispatch_hid_values(*values_copy, currently_seized, reader_generation);
               });
             }
           }
         }
+        }
       }
-    }
 
-    if (grabbed) {
-      libevdev_grab(evdev, LIBEVDEV_UNGRAB);
+      // Flush any held output before the physical reader disappears. This is
+      // required for delayed actions and lazy modifiers to recover cleanly
+      // after a keyboard or mouse reconnects.
+      // An intentional stop is followed by a lifecycle event from the
+      // grabber, which performs the full device-ungrab cleanup. Emit the
+      // lighter release event only for an unexpected HUP/ERR while the entry
+      // remains alive and is about to retry the node.
+      if (grabbed && running_.load()) {
+        dispatch_device_keys_and_pointing_buttons_are_released();
+        pressed_keys_manager_->clear();
+      }
+      if (grabbed) {
+        libevdev_grab(evdev, LIBEVDEV_UNGRAB);
+      }
+      fd_.store(-1);
+      seized_.store(false);
+      libevdev_free(evdev);
+      close(fd);
     }
-    fd_.store(-1);
-    seized_.store(false);
-    libevdev_free(evdev);
-    close(fd);
   }
 
-  void dispatch_hid_values(const std::vector<pqrs::osx::iokit_hid_value>& hid_values, bool seized) {
+  bool wait_for_retry() const {
+    if (!running_.load()) {
+      return false;
+    }
+    struct pollfd pfd {.fd = wakeup_fd_, .events = POLLIN, .revents = 0};
+    if (pfd.fd < 0) {
+      usleep(100000);
+      return running_.load();
+    }
+    static_cast<void>(poll(&pfd, 1, 500));
+    return running_.load();
+  }
+
+  void dispatch_device_keys_and_pointing_buttons_are_released() {
+    auto entries = std::make_shared<std::vector<event_queue::not_null_const_entry_ptr_t>>();
+    auto event = event_queue::event::make_device_keys_and_pointing_buttons_are_released_event();
+    entries->push_back(std::make_shared<event_queue::entry>(event_queue::entry::parameters{
+        .device_id = info_.id,
+        .event_time_stamp = event_queue::event_time_stamp(pqrs::osx::chrono::mach_absolute_time_point()),
+        .event = event,
+        .event_type = event_type::single,
+        .state = event_queue::state::virtual_event,
+    }));
+    auto self = shared_from_this();
+    const auto reader_generation = reader_generation_.load();
+    enqueue_to_dispatcher([self, entries, reader_generation] {
+      if (!self->running_.load() || reader_generation != self->reader_generation_.load()) {
+        return;
+      }
+      self->hid_values_arrived(*self, entries, true);
+    });
+  }
+
+  void dispatch_hid_values(const std::vector<pqrs::osx::iokit_hid_value>& hid_values,
+                           bool seized,
+                           uint64_t reader_generation) {
+    // A reader callback can outlive a physical device removal in the shared
+    // dispatcher queue. Do not reintroduce stale input after the reader stops
+    // or after the same entry has opened a replacement event node.
+    if (!seized || !running_.load() || !seized_.load() ||
+        reader_generation != reader_generation_.load()) {
+      return;
+    }
+
     auto d = core_configuration_->get_selected_profile().get_device(info_.properties->get_device_identifiers());
     auto entries = event_queue::utility::make_entries(
         info_.properties,
@@ -368,6 +433,7 @@ private:
   pqrs::not_null_shared_ptr_t<pressed_keys_manager> pressed_keys_manager_;
   std::atomic<bool> running_{false};
   std::atomic<bool> seized_{false};
+  std::atomic<uint64_t> reader_generation_{0};
   std::atomic<int> fd_{-1};
   int wakeup_fd_{-1};
   std::thread worker_;

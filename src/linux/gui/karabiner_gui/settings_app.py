@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -123,9 +124,36 @@ class SettingsWindow(Adw.ApplicationWindow):
             self.toast_overlay.add_toast(Adw.Toast.new(f"Save failed: {res.get('error', 'unknown')}"))
 
     def _reload_all(self) -> None:
-        self.config_wrapper = self.bridge.load_configuration()
-        self.config = self.config_wrapper.get("config", {})
+        # Keep the existing UI intact when the file is temporarily invalid or
+        # the bridge cannot read it. The previous implementation replaced the
+        # model with an empty dict, then _selected_profile() silently created a
+        # new profile while reporting a successful reload.
+        wrapper = self.bridge.load_configuration()
+        if not wrapper.get("ok"):
+            message = wrapper.get("parse_error") or "Unable to load configuration"
+            self.toast_overlay.add_toast(Adw.Toast.new(f"Reload failed: {message}"))
+            return
+        config = wrapper.get("config")
+        if not isinstance(config, dict):
+            self.toast_overlay.add_toast(Adw.Toast.new("Reload failed: configuration is not an object"))
+            return
+
+        previous_page = self.stack.get_visible_child_name()
+        self.config_wrapper = wrapper
+        self.config = config
+        ui_lang = self.config.get("global", {}).get("ui_language", "auto")
+        self.loc = Localization(ui_lang)
+        self.key_catalog = KeyCatalog(self.catalog, self.loc)
+        self.editing_rule_index = None
         self._rebuild_pages()
+        if previous_page and self.stack.get_child_by_name(previous_page):
+            self.stack.set_visible_child_name(previous_page)
+            row = self.sidebar_list.get_first_child()
+            while row is not None:
+                if getattr(row, "page_id", None) == previous_page:
+                    self.sidebar_list.select_row(row)
+                    break
+                row = row.get_next_sibling()
         self.toast_overlay.add_toast(Adw.Toast.new("Reloaded configuration"))
 
     def _on_nav_selected(self, _lb: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
@@ -339,9 +367,11 @@ class SettingsWindow(Adw.ApplicationWindow):
                     "description": f"Only active in {app.display_name}",
                 }
                 if app.bundle_identifier:
-                    cond["bundle_identifiers"] = [f"^{app.bundle_identifier}$"]
+                    # Karabiner interprets these values as regular expressions.
+                    # Match the selected identity literally.
+                    cond["bundle_identifiers"] = [f"^{re.escape(app.bundle_identifier)}$"]
                 if app.file_path:
-                    cond["file_paths"] = [f"^{app.file_path}$"]
+                    cond["file_paths"] = [f"^{re.escape(app.file_path)}$"]
                 manips[0].setdefault("conditions", []).append(cond)
                 buf.set_text(format_rule(rule_obj, self.rule_format))
                 self.toast_overlay.add_toast(
